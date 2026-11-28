@@ -111,4 +111,47 @@ final class PlanPhotoTests: XCTestCase {
         XCTAssertEqual(PlanPhoto.decode(nil), [])
         XCTAssertEqual(PlanPhoto.decode(try PlanPhoto.encode([])), [])
     }
+
+    func testLegacyPhotoIDsMatchMigration() {
+        let plan = UUID(uuidString: "3f2504e0-4f89-41d3-9a0c-0305e82c3301")!
+        let photo = UUID(uuidString: "9b2c7f1e-5d3a-4c6b-8e1f-2a4d6c8e0b13")!
+        // select public.legacy_plan_photo_id(plan, photo)
+        XCTAssertEqual(PlanPhoto.legacyID(planID: plan, photoID: photo), UUID(uuidString: "16e965fa-af05-4bc3-adac-83282dae160c"))
+    }
+
+    /// Until the server's migrated `plan_photos` rows sync, legacy photos must still show,
+    /// and an edit must update those server copies rather than hide them.
+    @MainActor
+    func testLegacyPhotosShowAndEditWithoutSyncedLibrary() async throws {
+        let database = PowerSyncDatabase(schema: DatabaseSchema.schema, dbFilename: "legacy-photo-tests-\(UUID()).sqlite")
+        let owner = UUID()
+        let trip = Trip(id: UUID(), ownerID: owner, title: "Legacy trip", destination: "Spain")
+        let itemID = UUID()
+        let legacy = (0..<3).map { _ in PlanPhoto(id: UUID(), jpeg: Data([0xff, 0xd8, 0xff, 0xd9])) }
+        try await database.execute(sql: "insert into trips (id, owner_id, title, destination) values (?, ?, ?, ?)", parameters: [trip.id.uuidString.lowercased(), owner.uuidString.lowercased(), trip.title, trip.destination])
+        try await database.execute(
+            sql: "insert into itinerary_items (id, owner_id, trip_id, kind, title, starts_at, ends_at, photos_json, sort_order) values (?, ?, ?, 'activity', 'Old walk', ?, ?, ?, 0)",
+            parameters: [itemID.uuidString.lowercased(), owner.uuidString.lowercased(), trip.id.uuidString.lowercased(), Date().iso8601, Date().iso8601, try PlanPhoto.encode(legacy)]
+        )
+        let repository = ItineraryRepository(database: database)
+        repository.startWatching(userID: owner.uuidString.lowercased())
+        await repository.refresh()
+        let item = try XCTUnwrap(repository.items.first)
+        let migratedIDs = legacy.map { PlanPhoto.legacyID(planID: itemID, photoID: $0.id) }
+        XCTAssertFalse(item.hasPhotoLibrary)
+        XCTAssertEqual(item.favoritePhotos.map(\.id), migratedIDs)
+
+        var draft = ItineraryItemDraft(item: item)
+        draft.photos.removeAll { $0.id == migratedIDs[0] }
+        draft.photos[0].favoriteSlot = nil
+        let updated = await repository.update(item, with: draft)
+        XCTAssertTrue(updated)
+        await repository.refresh()
+        let saved = try XCTUnwrap(repository.items.first)
+        XCTAssertTrue(saved.hasPhotoLibrary)
+        XCTAssertEqual(saved.photos.map(\.id).sorted { $0.uuidString < $1.uuidString }, Array(migratedIDs.dropFirst()).sorted { $0.uuidString < $1.uuidString })
+        XCTAssertEqual(saved.favoritePhotos.map(\.id), [migratedIDs[2]])
+        repository.stopWatching()
+        try await database.close(deleteDatabase: true)
+    }
 }

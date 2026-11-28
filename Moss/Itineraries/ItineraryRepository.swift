@@ -150,6 +150,11 @@ final class ItineraryRepository: ObservableObject {
                         item.id.uuidString.lowercased(),
                     ]
                 )
+                if !item.hasPhotoLibrary {
+                    // Copy the legacy photos under the IDs migration 0010 gives them, so the
+                    // upload updates the server's copies instead of hiding or duplicating them.
+                    try Self.savePhotos(item.photos, previous: [], itemID: item.id, tripID: item.tripID, ownerID: item.ownerID, transaction: transaction)
+                }
                 try Self.savePhotos(draft.photos, previous: item.photos, itemID: item.id, tripID: item.tripID, ownerID: item.ownerID, transaction: transaction)
             }
             lastError = nil
@@ -219,13 +224,17 @@ final class ItineraryRepository: ObservableObject {
 
     /// Items of every visible trip, including trips shared with the account.
     /// Items of deleted trips stay hidden until the server tombstones them.
+    /// `attached_photos_json` is null only while a plan has no `plan_photos` rows at all
+    /// (not even tombstones), so its legacy `photos_json` still shows until they sync.
     private static let selectSQL = """
-        select itinerary_items.*, (
-          select json_group_array(json_object('id', id, 'jpeg', jpeg, 'favorite_slot', favorite_slot))
-          from (select id, jpeg, favorite_slot from plan_photos
-                where item_id = itinerary_items.id and deleted_at is null
-                order by created_at, id)
-        ) as attached_photos_json from itinerary_items
+        select itinerary_items.*, case
+          when exists (select 1 from plan_photos where item_id = itinerary_items.id) then (
+            select json_group_array(json_object('id', id, 'jpeg', jpeg, 'favorite_slot', favorite_slot))
+            from (select id, jpeg, favorite_slot from plan_photos
+                  where item_id = itinerary_items.id and deleted_at is null
+                  order by created_at, id)
+          )
+        end as attached_photos_json from itinerary_items
         join trips on trips.id = itinerary_items.trip_id
         where itinerary_items.deleted_at is null
           and trips.deleted_at is null

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -50,12 +51,24 @@ struct PlanPhoto: Codable, Identifiable, Hashable, Sendable {
             .prefix(maximumFavorites).map { $0 }
     }
 
-    static func decodeLegacy(_ json: String?) -> [PlanPhoto] {
+    /// Legacy photos get the IDs and favourite slots migration 0010 gives their server copies.
+    static func decodeLegacy(_ json: String?, planID: UUID) -> [PlanPhoto] {
         decode(json).enumerated().map { index, photo in
-            var photo = photo
-            photo.favoriteSlot = index < maximumFavorites ? index + 1 : nil
-            return photo
+            PlanPhoto(
+                id: legacyID(planID: planID, photoID: photo.id),
+                favoriteSlot: index < maximumFavorites ? index + 1 : nil,
+                jpeg: photo.jpeg
+            )
         }
+    }
+
+    /// Mirrors `public.legacy_plan_photo_id` in `0010_plan-photo-library.sql`.
+    static func legacyID(planID: UUID, photoID: UUID) -> UUID {
+        let input = "\(planID.uuidString.lowercased()):\(photoID.uuidString.lowercased())"
+        let hex = Array(Insecure.MD5.hash(data: Data(input.utf8)).map { String(format: "%02x", $0) }.joined())
+        let h = String(hex[0..<12]) + "4" + String(hex[13..<16]) + "a" + String(hex[17..<32])
+        let text = "\(h.prefix(8))-\(h.dropFirst(8).prefix(4))-\(h.dropFirst(12).prefix(4))-\(h.dropFirst(16).prefix(4))-\(h.dropFirst(20))"
+        return UUID(uuidString: text)!
     }
 
     /// ImageIO bounds decoded memory, applies orientation, and exports fresh JPEG

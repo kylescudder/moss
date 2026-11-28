@@ -92,13 +92,11 @@ create trigger plan_photos_touch before update on public.plan_photos for each ro
 create trigger recovery_before before insert or update or delete on public.plan_photos for each statement execute function public.guard_recoverable_mutation();
 create constraint trigger recovery_commit after insert or update or delete on public.plan_photos deferrable initially deferred for each row execute function public.guard_recoverable_mutation();
 
--- Existing deployments already have the replication role and publication.
+-- The DBA-owned powersync publication gains this table through
+-- `provision-postgres.ts sync` (app.json syncTables); the owner role cannot alter it.
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'moss_sync') then
     grant select on public.plan_photos to moss_sync;
-  end if;
-  if exists (select 1 from pg_publication where pubname = 'powersync') then
-    alter publication powersync add table public.plan_photos;
   end if;
 end $$;
 
