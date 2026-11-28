@@ -74,6 +74,7 @@ struct ItineraryItem: Codable, Identifiable, Hashable, Sendable {
     var endsAt: Date?
     var notes: String?
     var photosJSON: String? = nil
+    var attachedPhotosJSON: String? = nil
     var visitedAt: Date? = nil
     var sortOrder: Int
     var createdAt: Date?
@@ -90,6 +91,7 @@ struct ItineraryItem: Codable, Identifiable, Hashable, Sendable {
         case endsAt = "ends_at"
         case visitedAt = "visited_at"
         case photosJSON = "photos_json"
+        case attachedPhotosJSON = "attached_photos_json"
         case sortOrder = "sort_order"
         case createdAt = "created_at"
         case updatedAt = "updated_at"
@@ -97,7 +99,11 @@ struct ItineraryItem: Codable, Identifiable, Hashable, Sendable {
 }
 
 extension ItineraryItem {
-    var photos: [PlanPhoto] { PlanPhoto.decode(photosJSON) }
+    var photos: [PlanPhoto] {
+        attachedPhotosJSON.map(PlanPhoto.decode) ?? PlanPhoto.decodeLegacy(photosJSON)
+    }
+
+    var favoritePhotos: [PlanPhoto] { PlanPhoto.favorites(in: photos) }
 
     var locationSummary: String? {
         guard kind == .transport else { return locationName?.nilIfBlank }
@@ -128,6 +134,7 @@ extension ItineraryItem {
                 endsAt: parseISO8601Date(try cursor.getStringOptional(name: "ends_at")),
                 notes: try cursor.getStringOptional(name: "notes"),
                 photosJSON: try cursor.getStringOptional(name: "photos_json"),
+                attachedPhotosJSON: try cursor.getStringOptional(name: "attached_photos_json"),
                 visitedAt: parseISO8601Date(try cursor.getStringOptional(name: "visited_at")),
                 sortOrder: (try? cursor.getIntOptional(name: "sort_order")) ?? 0,
                 createdAt: parseISO8601Date(try cursor.getStringOptional(name: "created_at")),
@@ -179,6 +186,6 @@ struct ItineraryItemDraft: Sendable {
     }
 
     var isValid: Bool {
-        title.nilIfBlank != nil && endsAt >= startsAt && photos.count <= PlanPhoto.maximumCount
+        title.nilIfBlank != nil && endsAt >= startsAt && PlanPhoto.areValid(photos)
     }
 }

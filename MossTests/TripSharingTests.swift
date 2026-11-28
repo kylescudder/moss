@@ -137,8 +137,10 @@ final class TripSharingTests: XCTestCase {
         let repository = ItineraryRepository(database: database)
         repository.startWatching(userID: me)
         defer { repository.stopWatching() }
-        let photo = PlanPhoto(id: UUID(), jpeg: Data([255, 216, 1, 255, 217]))
+        var photosByKind: [ItineraryItemKind: PlanPhoto] = [:]
         for kind in ItineraryItemKind.allCases {
+            let photo = PlanPhoto(id: UUID(), jpeg: Data([255, 216, 1, 255, 217]))
+            photosByKind[kind] = photo
             var draft = ItineraryItemDraft()
             draft.kind = kind
             draft.title = kind.label
@@ -151,6 +153,7 @@ final class TripSharingTests: XCTestCase {
         repository.startWatching(userID: me)
         try await waitUntil { repository.items.count == 6 }
         for item in repository.items {
+            let photo = try XCTUnwrap(photosByKind[item.kind])
             XCTAssertEqual(item.photos, [photo])
             var draft = ItineraryItemDraft(item: item)
             XCTAssertEqual(draft.photos, [photo])
@@ -159,7 +162,7 @@ final class TripSharingTests: XCTestCase {
             XCTAssertTrue(updated)
         }
         await repository.refresh()
-        XCTAssertTrue(repository.items.allSatisfy { $0.photos == [photo] && $0.title.hasSuffix(" edited") })
+        XCTAssertTrue(repository.items.allSatisfy { $0.photos == photosByKind[$0.kind].map { [$0] } && $0.title.hasSuffix(" edited") })
         for item in repository.items {
             var draft = ItineraryItemDraft(item: item)
             draft.photos = []

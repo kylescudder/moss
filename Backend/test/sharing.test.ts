@@ -721,3 +721,177 @@ test('visit progress persists, survives plan edits, and respects shared trip rol
   expect((await patch(editor.token, { visited_at: null })).status).toBe(200)
   expect((await read()).visited_at).toBeNull()
 })
+
+test('a plan can upload many independent photos and reserve three favourite slots', async () => {
+  const owner = await account('photo-owner')
+  const tripID = await createTrip(owner.token)
+  const itemID = crypto.randomUUID()
+  expect(
+    (
+      await upload(owner.token, {
+        table: 'itinerary_items',
+        id: itemID,
+        op: 'put',
+        data: { trip_id: tripID, title: 'Photo walk' }
+      })
+    ).status
+  ).toBe(200)
+  const ids: string[] = []
+  for (let index = 0; index < 8; index++) {
+    const id = crypto.randomUUID()
+    ids.push(id)
+    const response = await upload(owner.token, {
+      table: 'plan_photos',
+      id,
+      op: 'put',
+      data: {
+        item_id: itemID,
+        trip_id: tripID,
+        jpeg: Buffer.from([0xff, 0xd8, 1, 0xff, 0xd9]).toString('base64'),
+        favorite_slot: index < 3 ? String(index + 1) : null
+      }
+    })
+    expect(response.status).toBe(200)
+  }
+  const collision = await upload(owner.token, {
+    table: 'plan_photos',
+    id: ids[3],
+    op: 'patch',
+    data: { favorite_slot: 1 }
+  })
+  expect(collision.status).toBe(422)
+  expect(
+    (
+      await upload(owner.token, {
+        table: 'plan_photos',
+        id: ids[0],
+        op: 'patch',
+        data: { favorite_slot: null }
+      })
+    ).status
+  ).toBe(200)
+  expect(
+    (
+      await upload(owner.token, {
+        table: 'plan_photos',
+        id: ids[3],
+        op: 'patch',
+        data: { favorite_slot: 1 }
+      })
+    ).status
+  ).toBe(200)
+})
+
+test('photo uploads inherit sharing roles and cannot move between plans or revive tombstones', async () => {
+  const owner = await account('attachment-owner')
+  const viewer = await account('attachment-viewer')
+  const editor = await account('attachment-editor')
+  const stranger = await account('attachment-stranger')
+  const tripID = await createTrip(owner.token)
+  await shareWith(owner, viewer, 'trip', tripID, 'viewer')
+  await shareWith(owner, editor, 'trip', tripID, 'editor')
+  const itemID = crypto.randomUUID()
+  expect(
+    (
+      await upload(owner.token, {
+        table: 'itinerary_items',
+        id: itemID,
+        op: 'put',
+        data: { trip_id: tripID, title: 'Photo plan' }
+      })
+    ).status
+  ).toBe(200)
+  const photoID = crypto.randomUUID()
+  const data = {
+    trip_id: tripID,
+    item_id: itemID,
+    jpeg: Buffer.from([0xff, 0xd8, 1, 0xff, 0xd9]).toString('base64')
+  }
+  expect(
+    (
+      await upload(viewer.token, {
+        table: 'plan_photos',
+        id: photoID,
+        op: 'put',
+        data
+      })
+    ).status
+  ).toBe(403)
+  expect(
+    (
+      await upload(editor.token, {
+        table: 'plan_photos',
+        id: photoID,
+        op: 'put',
+        data
+      })
+    ).status
+  ).toBe(200)
+  const read = await call('/api/data/plan_photos/' + photoID, viewer.token)
+  expect(read.status).toBe(200)
+  expect(await read.json()).toMatchObject({
+    owner_id: owner.id,
+    item_id: itemID
+  })
+  expect(
+    (await call('/api/data/plan_photos/' + photoID, stranger.token)).status
+  ).toBe(404)
+  expect(
+    (
+      await upload(viewer.token, {
+        table: 'plan_photos',
+        id: photoID,
+        op: 'delete'
+      })
+    ).status
+  ).toBe(403)
+  expect(
+    (
+      await upload(editor.token, {
+        table: 'plan_photos',
+        id: photoID,
+        op: 'patch',
+        data: { item_id: crypto.randomUUID() }
+      })
+    ).status
+  ).toBe(422)
+  expect(
+    (
+      await upload(editor.token, {
+        table: 'plan_photos',
+        id: photoID,
+        op: 'delete'
+      })
+    ).status
+  ).toBe(200)
+  expect(
+    (
+      await upload(editor.token, {
+        table: 'plan_photos',
+        id: photoID,
+        op: 'patch',
+        data: { deleted_at: null }
+      })
+    ).status
+  ).toBe(422)
+  expect(
+    (
+      await upload(editor.token, {
+        table: 'plan_photos',
+        id: crypto.randomUUID(),
+        op: 'put',
+        data: { ...data, favorite_slot: 4 }
+      })
+    ).status
+  ).toBe(422)
+  expect(
+    (
+      await upload(editor.token, {
+        table: 'plan_photos',
+        id: crypto.randomUUID(),
+        op: 'put',
+        data: { ...data, jpeg: 'not a jpeg' }
+      })
+    ).status
+  ).toBe(422)
+})

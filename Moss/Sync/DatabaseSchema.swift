@@ -71,6 +71,16 @@ enum DatabaseSchema {
         ]
     )
 
+    static let planPhotos = Table(
+        name: "plan_photos",
+        columns: [
+            .text("owner_id"), .text("trip_id"), .text("item_id"),
+            .text("jpeg"), .integer("favorite_slot"),
+            .text("created_at"), .text("updated_at"), .text("deleted_at"),
+        ],
+        indexes: [Index(name: "plan_photos_item", columns: [IndexedColumn.ascending("item_id")])]
+    )
+
     /// Read-only server state. The app never writes either table locally.
     static let tripCreationQuotas = Table(
         name: "trip_creation_quotas",
@@ -157,6 +167,7 @@ enum DatabaseSchema {
         profiles,
         trips,
         itineraryItems,
+        planPhotos,
         tripCreationQuotas,
         iapEntitlements,
         tripMembers,

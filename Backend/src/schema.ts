@@ -92,6 +92,37 @@ export const itineraryItems = pgTable(
     index('itinerary_items_owner_updated_idx').on(t.owner_id, t.updated_at)
   ]
 )
+// Each attachment is a bounded sync row; plans have no attachment-count cap.
+export const planPhotos = pgTable(
+  'plan_photos',
+  {
+    id: uuid('id').primaryKey(),
+    owner_id: uuid('owner_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    trip_id: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    item_id: uuid('item_id')
+      .notNull()
+      .references(() => itineraryItems.id, { onDelete: 'cascade' }),
+    jpeg: text('jpeg').notNull(),
+    favorite_slot: integer('favorite_slot'),
+    ...dates()
+  },
+  (t) => [
+    index('plan_photos_item_idx').on(t.item_id),
+    uniqueIndex('plan_photos_favorite_idx')
+      .on(t.item_id, t.favorite_slot)
+      .where(sql`${t.deleted_at} is null`),
+    check('plan_photos_slot_check', sql`${t.favorite_slot} between 1 and 3`),
+    check(
+      'plan_photos_size_check',
+      sql`octet_length(${t.jpeg}) between 8 and 160000`
+    )
+  ]
+)
+
 // Sharing. A trip is shared through trip_members; "all my trips" is shared
 // through library_members, whose library_id is the owner's profile ID, so a
 // member sees every trip that account owns, now and later. Each space has an

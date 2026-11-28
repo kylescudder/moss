@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { validatePlanPhotos } from '../src/plan-photos'
+import { validatePlanPhotos, validatePlanPhotoChange } from '../src/plan-photos'
 
 test('plan photos accept bounded JPEG attachments and removal', () => {
   const photo = {
@@ -25,4 +25,22 @@ test('plan photos accept bounded JPEG attachments and removal', () => {
   ]) {
     expect(validatePlanPhotos(value)).toBe(false)
   }
+})
+
+test('native PowerSync favourite slots accept canonical numeric strings on put and patch', () => {
+  const photo = {
+    item_id: crypto.randomUUID(),
+    trip_id: crypto.randomUUID(),
+    jpeg: Buffer.from([0xff, 0xd8, 1, 0xff, 0xd9]).toString('base64')
+  }
+  for (const slot of ['1', '2', '3']) {
+    expect(
+      validatePlanPhotoChange({ ...photo, favorite_slot: slot }, 'put')
+    ).toBe(true)
+    expect(validatePlanPhotoChange({ favorite_slot: slot }, 'patch')).toBe(true)
+  }
+  for (const slot of ['0', '4', '01', '1.0', '', 'true'])
+    expect(validatePlanPhotoChange({ favorite_slot: slot }, 'patch')).toBe(
+      false
+    )
 })

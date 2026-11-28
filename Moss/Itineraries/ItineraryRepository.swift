@@ -86,34 +86,37 @@ final class ItineraryRepository: ObservableObject {
     func create(_ draft: ItineraryItemDraft, trip: Trip) async -> Bool {
         guard userID != nil, draft.isValid else { return false }
         let tripID = trip.id
+        let itemID = UUID()
         let now = Date().iso8601
         let sortOrder = items(for: tripID).count
         do {
-            try await database.execute(
-                sql: """
-                insert into itinerary_items
-                  (id, owner_id, trip_id, kind, title, location_name, destination_name, transport_mode, starts_at, ends_at,
-                   notes, photos_json, sort_order, created_at, updated_at)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                parameters: [
-                    UUID().uuidString.lowercased(),
-                    trip.ownerID.uuidString.lowercased(),
-                    tripID.uuidString.lowercased(),
-                    draft.kind.rawValue,
-                    draft.title.nilIfBlank,
-                    draft.locationName.nilIfBlank,
-                    draft.kind == .transport ? draft.destinationName.nilIfBlank : nil,
-                    draft.kind == .transport ? draft.transportMode?.rawValue : nil,
-                    draft.startsAt.iso8601,
-                    draft.endsAt.iso8601,
-                    draft.notes.nilIfBlank,
-                    try PlanPhoto.encode(draft.photos),
-                    sortOrder,
-                    now,
-                    now,
-                ]
-            )
+            try await database.writeTransaction { transaction in
+                try transaction.execute(
+                    sql: """
+                    insert into itinerary_items
+                      (id, owner_id, trip_id, kind, title, location_name, destination_name, transport_mode, starts_at, ends_at,
+                       notes, sort_order, created_at, updated_at)
+                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    parameters: [
+                        itemID.uuidString.lowercased(),
+                        trip.ownerID.uuidString.lowercased(),
+                        tripID.uuidString.lowercased(),
+                        draft.kind.rawValue,
+                        draft.title.nilIfBlank,
+                        draft.locationName.nilIfBlank,
+                        draft.kind == .transport ? draft.destinationName.nilIfBlank : nil,
+                        draft.kind == .transport ? draft.transportMode?.rawValue : nil,
+                        draft.startsAt.iso8601,
+                        draft.endsAt.iso8601,
+                        draft.notes.nilIfBlank,
+                        sortOrder,
+                        now,
+                        now,
+                    ]
+                )
+                try Self.savePhotos(draft.photos, previous: [], itemID: itemID, tripID: tripID, ownerID: trip.ownerID, transaction: transaction)
+            }
             lastError = nil
             return true
         } catch {
@@ -126,33 +129,61 @@ final class ItineraryRepository: ObservableObject {
     func update(_ item: ItineraryItem, with draft: ItineraryItemDraft) async -> Bool {
         guard draft.isValid else { return false }
         do {
-            try await database.execute(
-                sql: """
-                update itinerary_items set
-                  kind = ?, title = ?, location_name = ?, destination_name = ?, transport_mode = ?, starts_at = ?, ends_at = ?,
-                  notes = ?, photos_json = ?, updated_at = ?
-                where id = ?
-                """,
-                parameters: [
-                    draft.kind.rawValue,
-                    draft.title.nilIfBlank,
-                    draft.locationName.nilIfBlank,
-                    draft.kind == .transport ? draft.destinationName.nilIfBlank : nil,
-                    draft.kind == .transport ? draft.transportMode?.rawValue : nil,
-                    draft.startsAt.iso8601,
-                    draft.endsAt.iso8601,
-                    draft.notes.nilIfBlank,
-                    try PlanPhoto.encode(draft.photos),
-                    Date().iso8601,
-                    item.id.uuidString.lowercased(),
-                ]
-            )
+            try await database.writeTransaction { transaction in
+                try transaction.execute(
+                    sql: """
+                    update itinerary_items set
+                      kind = ?, title = ?, location_name = ?, destination_name = ?, transport_mode = ?, starts_at = ?, ends_at = ?,
+                      notes = ?, updated_at = ?
+                    where id = ?
+                    """,
+                    parameters: [
+                        draft.kind.rawValue,
+                        draft.title.nilIfBlank,
+                        draft.locationName.nilIfBlank,
+                        draft.kind == .transport ? draft.destinationName.nilIfBlank : nil,
+                        draft.kind == .transport ? draft.transportMode?.rawValue : nil,
+                        draft.startsAt.iso8601,
+                        draft.endsAt.iso8601,
+                        draft.notes.nilIfBlank,
+                        Date().iso8601,
+                        item.id.uuidString.lowercased(),
+                    ]
+                )
+                try Self.savePhotos(draft.photos, previous: item.photos, itemID: item.id, tripID: item.tripID, ownerID: item.ownerID, transaction: transaction)
+            }
             lastError = nil
             return true
         } catch {
             Log.error(error, category: "itinerary.update")
             lastError = "Moss couldn't save this item. Please try again."
             return false
+        }
+    }
+
+    /// Only changed attachments enter the CRUD queue; each upload stays bounded.
+    nonisolated private static func savePhotos(_ photos: [PlanPhoto], previous: [PlanPhoto], itemID: UUID, tripID: UUID, ownerID: UUID, transaction: any Transaction) throws {
+        let now = Date().iso8601
+        let ids = Set(photos.map(\.id))
+        for old in previous {
+            if !ids.contains(old.id) {
+                try transaction.execute(sql: "update plan_photos set deleted_at = ?, updated_at = ? where id = ?", parameters: [now, now, old.id.uuidString.lowercased()])
+            } else if old.favoriteSlot != photos.first(where: { $0.id == old.id })?.favoriteSlot {
+                try transaction.execute(sql: "update plan_photos set favorite_slot = null, updated_at = ? where id = ?", parameters: [now, old.id.uuidString.lowercased()])
+            }
+        }
+        let originals = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        for photo in photos {
+            if let old = originals[photo.id] {
+                if old.favoriteSlot != photo.favoriteSlot {
+                    try transaction.execute(sql: "update plan_photos set favorite_slot = ?, updated_at = ? where id = ?", parameters: [photo.favoriteSlot, now, photo.id.uuidString.lowercased()])
+                }
+            } else {
+                try transaction.execute(
+                    sql: "insert into plan_photos (id, owner_id, trip_id, item_id, jpeg, favorite_slot, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
+                    parameters: [photo.id.uuidString.lowercased(), ownerID.uuidString.lowercased(), tripID.uuidString.lowercased(), itemID.uuidString.lowercased(), photo.jpeg.base64EncodedString(), photo.favoriteSlot, now, now]
+                )
+            }
         }
     }
 
@@ -189,7 +220,12 @@ final class ItineraryRepository: ObservableObject {
     /// Items of every visible trip, including trips shared with the account.
     /// Items of deleted trips stay hidden until the server tombstones them.
     private static let selectSQL = """
-        select itinerary_items.* from itinerary_items
+        select itinerary_items.*, (
+          select json_group_array(json_object('id', id, 'jpeg', jpeg, 'favorite_slot', favorite_slot))
+          from (select id, jpeg, favorite_slot from plan_photos
+                where item_id = itinerary_items.id and deleted_at is null
+                order by created_at, id)
+        ) as attached_photos_json from itinerary_items
         join trips on trips.id = itinerary_items.trip_id
         where itinerary_items.deleted_at is null
           and trips.deleted_at is null

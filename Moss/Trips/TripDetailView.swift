@@ -92,11 +92,7 @@ struct TripDetailView: View {
                 ForEach(days, id: \.0) { day, items in
                     Section(day.formatted(.dateTime.weekday(.wide).day().month(.wide))) {
                         ForEach(items) { item in
-                            Button {
-                                itemToEdit = item
-                            } label: {
-                                ItineraryItemRow(item: item)
-                            }
+                            ItineraryItemRow(item: item, onSelect: { itemToEdit = item })
                             .foregroundStyle(Theme.Colors.textPrimary)
                             .deleteDisabled(!canEdit)
                         }
@@ -177,8 +173,24 @@ struct TripDetailView: View {
 struct ItineraryItemRow: View {
     let item: ItineraryItem
     var showsDate = false
+    var onSelect: (() -> Void)?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            if let onSelect {
+                Button(action: onSelect) { summary.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+            } else {
+                summary
+            }
+            if !item.favoritePhotos.isEmpty {
+                PlanPhotoPreviews(photos: item.favoritePhotos)
+            }
+        }
+        .padding(.vertical, Theme.Spacing.xs)
+    }
+
+    private var summary: some View {
         HStack(alignment: .top, spacing: Theme.Spacing.md) {
             Image(systemName: item.kind.symbol)
                 .symbolRenderingMode(.hierarchical)
@@ -207,6 +219,5 @@ struct ItineraryItemRow: View {
                 }
             }
         }
-        .padding(.vertical, Theme.Spacing.xs)
     }
 }

@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { validatePlanPhotos } from './plan-photos'
+import { validatePlanPhotos, validatePlanPhotoChange } from './plan-photos'
 
 export class RequestError extends Error {
   constructor(
@@ -22,6 +22,7 @@ const columns = {
     'notes',
     'deleted_at'
   ],
+  plan_photos: ['item_id', 'trip_id', 'jpeg', 'favorite_slot', 'deleted_at'],
   itinerary_items: [
     'trip_id',
     'kind',
@@ -39,7 +40,12 @@ const columns = {
   ]
 } as const
 
-export const writableTable = z.enum(['profiles', 'trips', 'itinerary_items'])
+export const writableTable = z.enum([
+  'profiles',
+  'trips',
+  'itinerary_items',
+  'plan_photos'
+])
 const upload = z
   .object({
     table: writableTable,
@@ -62,6 +68,12 @@ export async function uploadChange(
   if (!parsed.success)
     throw new RequestError('invalid_request', 422, 'Invalid sync change.')
   const { table, id, op, data } = parsed.data
+  if (table === 'plan_photos' && !validatePlanPhotoChange(data, op))
+    throw new RequestError(
+      'MX003',
+      422,
+      'Invalid photo. Choose a smaller JPEG and up to three favourites.'
+    )
   if (table === 'itinerary_items' && data.photos_json !== undefined) {
     if (!validatePlanPhotos(data.photos_json))
       throw new RequestError(
@@ -86,12 +98,27 @@ export async function uploadChange(
   // Items belong to their trip's owner, whoever on the trip adds them, so a
   // shared trip's itinerary syncs to everyone it is shared with.
   let ownerID = userID
-  if (table === 'itinerary_items' && typeof data.trip_id === 'string') {
+  if (
+    (table === 'itinerary_items' || table === 'plan_photos') &&
+    typeof data.trip_id === 'string'
+  ) {
     const trip = await client.query(
       'select owner_id from trips where id = $1',
       [data.trip_id]
     )
     if (trip.rowCount === 1) ownerID = String(trip.rows[0].owner_id)
+    if (table === 'plan_photos') {
+      const access = await client.query(
+        'select public.can_edit_trip($1) as allowed',
+        [data.trip_id]
+      )
+      if (trip.rowCount !== 1 || !access.rows[0]?.allowed)
+        throw new RequestError(
+          'MX003',
+          403,
+          'This trip is read-only or unavailable.'
+        )
+    }
   }
   if (
     (data.owner_id !== undefined && data.owner_id !== ownerID) ||

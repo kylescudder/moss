@@ -99,7 +99,7 @@ struct ItineraryItemEditorView: View {
             }
             .sensoryFeedback(.success, trigger: saveCount)
         }
-        .sheet(item: $selectedPhoto) { PlanPhotoViewer(photo: $0) }
+        .fullScreenCover(item: $selectedPhoto) { PlanPhotoViewer(photo: $0) }
         .sheet(isPresented: $showCamera) {
             PlanCameraPicker { image in
                 showCamera = false
@@ -112,7 +112,9 @@ struct ItineraryItemEditorView: View {
                             throw PlanPhoto.PhotoError.invalidImage
                         }
                         let photo = try await Task.detached(priority: .userInitiated) { try PlanPhoto.prepare(data) }.value
-                        if draft.photos.count < PlanPhoto.maximumCount { draft.photos.append(photo) }
+                        var favourite = photo
+                        favourite.favoriteSlot = PlanPhoto.availableFavoriteSlot(in: draft.photos)
+                        draft.photos.append(favourite)
                         cameraError = nil
                     } catch { cameraError = error.localizedDescription }
                 }
