@@ -71,6 +71,13 @@
       "when": 1795728774253,
       "tag": "0009_plan-visits",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795890336988,
+      "tag": "0010_plan-photo-library",
+      "breakpoints": true
     }
   ]
 }

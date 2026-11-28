@@ -1,34 +1,49 @@
 import AVFoundation
 import PhotosUI
+import QuickLook
 import SwiftUI
 
 struct PlanPhotosSection: View {
     @Binding var photos: [PlanPhoto]
     @Binding var isImporting: Bool
-    @State private var selection: PhotosPickerItem?
+    @State private var selection: [PhotosPickerItem] = []
     @Binding var showCamera: Bool
     @State private var errorMessage: String?
     @Binding var selectedPhoto: PlanPhoto?
 
     var body: some View {
         Section {
-            ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
-                HStack {
-                    Button { selectedPhoto = photo } label: {
-                        PlanPhotoThumbnail(photo: photo)
+            if !photos.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72))], spacing: Theme.Spacing.md) {
+                    ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+                        VStack(spacing: Theme.Spacing.sm) {
+                            Button { selectedPhoto = photo } label: {
+                                PlanPhotoThumbnail(photo: photo)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("View photo \(index + 1)")
+                            Button {
+                                guard let position = photos.firstIndex(where: { $0.id == photo.id }) else { return }
+                                photos[position].favoriteSlot = photo.favoriteSlot == nil
+                                    ? PlanPhoto.availableFavoriteSlot(in: photos) : nil
+                            } label: {
+                                Image(systemName: photo.favoriteSlot == nil ? "star" : "star.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(photo.favoriteSlot == nil ? "Favourite photo \(index + 1)" : "Unfavourite photo \(index + 1)")
+                            .accessibilityValue(photo.favoriteSlot == nil ? "Not a favourite" : "Favourite")
+                            .disabled(isImporting || (photo.favoriteSlot == nil && PlanPhoto.availableFavoriteSlot(in: photos) == nil))
+                            Button(role: .destructive) { photos.removeAll { $0.id == photo.id } } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove photo \(index + 1)")
+                            .disabled(isImporting)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("View photo \(index + 1)")
-                    Spacer()
-                    Button(role: .destructive) { photos.removeAll { $0.id == photo.id } } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove photo \(index + 1)")
-                    .disabled(isImporting)
                 }
             }
-            if photos.count < PlanPhoto.maximumCount {
+            Group {
                 PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
                     Label("Choose from photo library", systemImage: "photo.on.rectangle")
                 }
@@ -43,33 +58,34 @@ struct PlanPhotosSection: View {
                 Text(errorMessage).foregroundStyle(.red)
             }
         } header: {
-            Text("Photos (\(photos.count)/\(PlanPhoto.maximumCount))")
+            Text("Photos (\(photos.count))")
         } footer: {
-            Text("Add up to three photos. Images are resized for offline access and shared with anyone who can view this trip. Save the plan to keep your changes.")
+            Text("Mark up to three photos as favourites to show them in plan rows. Add as many photos as you like. Images are resized for offline access and shared with anyone who can view this trip. Save the plan to keep your changes.")
         }
-        .onChange(of: selection) { _, item in
-            guard let item else { return }
+        .onChange(of: selection) { _, items in
+            guard !items.isEmpty else { return }
             isImporting = true
+            errorMessage = nil
             Task {
-                defer { isImporting = false; selection = nil }
-                do {
-                    guard let data = try await item.loadTransferable(type: Data.self) else {
-                        throw PlanPhoto.PhotoError.invalidImage
+                defer { isImporting = false; selection = [] }
+                for item in items {
+                    do {
+                        guard let data = try await item.loadTransferable(type: Data.self) else {
+                            throw PlanPhoto.PhotoError.invalidImage
+                        }
+                        try await append(data)
+                    } catch {
+                        errorMessage = "Some photos couldn't be loaded. Download them to your device or choose other images."
                     }
-                    try await append(data)
-                } catch {
-                    errorMessage = "This photo couldn't be loaded. Download it to your device or choose another image."
                 }
             }
         }
-
     }
 
     @MainActor private func append(_ data: Data) async throws {
-        let photo = try await Task.detached(priority: .userInitiated) { try PlanPhoto.prepare(data) }.value
-        guard photos.count < PlanPhoto.maximumCount else { return }
+        var photo = try await Task.detached(priority: .userInitiated) { try PlanPhoto.prepare(data) }.value
+        photo.favoriteSlot = PlanPhoto.availableFavoriteSlot(in: photos)
         photos.append(photo)
-        errorMessage = nil
     }
 
     @MainActor private func openCamera() async {
@@ -83,35 +99,87 @@ struct PlanPhotoThumbnail: View {
     let photo: PlanPhoto
     var body: some View {
         if let image = UIImage(data: photo.jpeg) {
-            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 160)
+            Image(uiImage: image).resizable().scaledToFill()
+                .frame(width: 72, height: 72)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.sm))
         }
     }
 }
 
-struct PlanPhotoViewer: View {
+struct PlanPhotoPreviews: View {
+    let photos: [PlanPhoto]
+    var isGallery = false
+    @State private var selectedPhoto: PlanPhoto?
+
+    var body: some View {
+        Group {
+            if isGallery {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72))], spacing: Theme.Spacing.md) {
+                    photoButtons
+                }
+            } else {
+                HStack(spacing: Theme.Spacing.sm) { photoButtons }
+            }
+        }
+        .fullScreenCover(item: $selectedPhoto) { PlanPhotoViewer(photo: $0) }
+    }
+    private var photoButtons: some View {
+        ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+            Button { selectedPhoto = photo } label: {
+                PlanPhotoThumbnail(photo: photo)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("View photo \(index + 1)")
+        }
+    }
+}
+
+/// Let iOS handle aspect-fit centring, zooming, sharing and dismissal.
+struct PlanPhotoViewer: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
     let photo: PlanPhoto
-    @State private var zoom: CGFloat = 1
-    @GestureState private var magnification: CGFloat = 1
-    var body: some View {
-        NavigationStack {
-            GeometryReader { geometry in
-                ScrollView([.horizontal, .vertical]) {
-                    if let image = UIImage(data: photo.jpeg) {
-                        Image(uiImage: image).resizable().scaledToFit()
-                            .frame(width: geometry.size.width * min(max(zoom * magnification, 1), 4))
-                            .accessibilityLabel("Plan photo. Pinch to zoom.")
-                    }
-                }
-                .gesture(MagnifyGesture()
-                    .updating($magnification) { value, state, _ in state = value.magnification }
-                    .onEnded { value in zoom = min(max(zoom * value.magnification, 1), 4) })
+
+    func makeCoordinator() -> Coordinator { Coordinator(photo: photo, dismiss: { dismiss() }) }
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        // SwiftUI hosts this controller, so supply the modal dismissal button.
+        controller.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close)
+        )
+        return UINavigationController(rootViewController: controller)
+    }
+
+    func updateUIViewController(_ controller: UINavigationController, context: Context) {}
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        private let directory: URL
+        private let url: URL
+        private let dismiss: () -> Void
+
+        init(photo: PlanPhoto, dismiss: @escaping () -> Void = {}) {
+            self.dismiss = dismiss
+            directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            url = directory.appendingPathComponent("Plan photo.jpg")
+            super.init()
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try photo.jpeg.write(to: url, options: .atomic)
+            } catch {
+                Log.error(error, category: "photos")
             }
-            .navigationTitle("Photo")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+
+        @objc func close() { dismiss() }
+
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
+            url as NSURL
+        }
+
+        deinit { try? FileManager.default.removeItem(at: directory) }
     }
 }
 

@@ -26,6 +26,7 @@ extension SyncIssueStore {
         let subject = switch table {
         case "trips": "trip change"
         case "itinerary_items": "itinerary item"
+        case "plan_photos": "plan photo"
         default: "profile change"
         }
         report(SyncIssue(

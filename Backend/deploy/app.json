@@ -28,7 +28,8 @@
     "trip_members",
     "trip_pending_invites",
     "library_members",
-    "library_pending_invites"
+    "library_pending_invites",
+    "plan_photos"
   ],
   "syncTables": [
     "profiles",
@@ -39,7 +40,8 @@
     "trip_members",
     "trip_pending_invites",
     "library_members",
-    "library_pending_invites"
+    "library_pending_invites",
+    "plan_photos"
   ],
   "deployURL": "https://deploy-api.growmoss.app/hooks/moss-api",
   "signatureHeader": "X-Moss-Signature",

@@ -23,7 +23,7 @@ enum SyncAppConfiguration {
 
     /// Tables PowerSync may upload. Read-only snapshots (quota, entitlement)
     /// must never enter the CRUD queue.
-    static let writableTables = Set(["profiles", "trips", "itinerary_items"])
+    static let writableTables = Set(["profiles", "trips", "itinerary_items", "plan_photos"])
 
     /// `MX001` lifetime limit, `MX003` invalid trip or item, and Postgres
     /// not-null, foreign-key, unique and check violations.
