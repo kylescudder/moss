@@ -4,15 +4,22 @@ import SwiftUI
 struct TripMapScreen: View {
     @EnvironmentObject private var services: AppServices
     let trip: Trip
+    @State private var itemToEdit: ItineraryItem?
 
     var body: some View {
         TripMapView(
             trip: trip,
             items: services.itinerary.items(for: trip.id),
-            canEdit: services.canEdit(trip)
+            canEdit: services.canEdit(trip),
+            editItem: { itemToEdit = $0 }
         ) { visited, item in
             guard services.canEdit(trip) else { return false }
             return await services.itinerary.setVisited(visited, for: item)
+        }
+        .sheet(item: $itemToEdit) { item in
+            if services.canEdit(trip) {
+                ItineraryItemEditorView(trip: trip, item: item)
+            }
         }
     }
 }
@@ -21,6 +28,7 @@ struct TripMapView: View {
     let trip: Trip
     let items: [ItineraryItem]
     let canEdit: Bool
+    let editItem: (ItineraryItem) -> Void
     let setVisited: (Bool, ItineraryItem) async -> Bool
     @StateObject private var locations = TripMapPlaces()
     @StateObject private var routes = TripMapRoutes()
@@ -31,6 +39,7 @@ struct TripMapView: View {
     @State private var saveFailed = false
     @State private var retry = 0
     @State private var showsTravelLines = true
+    @State private var showsPlaces = false
 
     private var places: [TripMapPlace] { TripMapPlace.places(for: items) }
     private var routeInputs: [TripMapRouteInput] {
@@ -40,6 +49,10 @@ struct TripMapView: View {
     private var locatedItems: [ItineraryItem] {
         let ids = Set(places.map(\.itemID))
         return items.filter { ids.contains($0.id) }
+    }
+    private var missingItems: [ItineraryItem] {
+        let ids = Set(places.map(\.itemID))
+        return items.filter { !ids.contains($0.id) }
     }
     private var selectedItem: ItineraryItem? {
         guard let place = places.first(where: { $0.id == selection }) else { return nil }
@@ -105,24 +118,44 @@ struct TripMapView: View {
                     if locations.isLoading {
                         ProgressView("Finding places…")
                     }
-                    if !locations.unavailable.isEmpty {
-                        Text("\(locations.unavailable.count) places couldn't be found. Check their location text or try again when online.")
-                            .font(.footnote)
-                        Button("Retry place search") { retry += 1 }
-                    }
                 }
                 if let selectedItem {
                     Section("Selected plan") { planRow(selectedItem) }
                 }
-                Section("Places") {
-                    ForEach(locatedItems) { item in planRow(item) }
-                }
-                let missing = items.count - locatedItems.count
-                if missing > 0 {
-                    Section {
-                        Text("\(missing) plans have no location and aren't shown on the map.")
+                if !locations.unavailable.isEmpty {
+                    Section("Places not found") {
+                        Text("\(locations.unavailable.count) places couldn't be found. Check their location text or try again when online.")
                             .font(.footnote)
-                            .foregroundStyle(Theme.Colors.textSecondary)
+                        ForEach(places.filter { locations.unavailable.contains($0.id) }) { place in
+                            if let item = items.first(where: { $0.id == place.itemID }) {
+                                VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                                    Text(item.title).font(.headline)
+                                    Label(place.location, systemImage: "mappin.slash")
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.Colors.textSecondary)
+                                    editButton(item)
+                                }
+                            }
+                        }
+                        Button("Retry place search") { retry += 1 }
+                    }
+                }
+                Section {
+                    DisclosureGroup("Places", isExpanded: $showsPlaces) {
+                        ForEach(locatedItems) { item in planRow(item) }
+                    }
+                }
+            }
+            if !missingItems.isEmpty {
+                Section("Plans without a location") {
+                    Text("\(missingItems.count) plans have no location and aren't shown on the map.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                    ForEach(missingItems) { item in
+                        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                            ItineraryItemRow(item: item, showsDate: true)
+                            editButton(item)
+                        }
                     }
                 }
             }
@@ -139,6 +172,15 @@ struct TripMapView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Moss couldn't save your visit. Please try again.")
+        }
+    }
+
+    @ViewBuilder
+    private func editButton(_ item: ItineraryItem) -> some View {
+        if canEdit {
+            Button("Edit plan", systemImage: "pencil") { editItem(item) }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Edit plan: \(item.title)")
         }
     }
 
