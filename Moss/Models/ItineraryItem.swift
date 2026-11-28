@@ -100,8 +100,11 @@ struct ItineraryItem: Codable, Identifiable, Hashable, Sendable {
 
 extension ItineraryItem {
     var photos: [PlanPhoto] {
-        attachedPhotosJSON.map(PlanPhoto.decode) ?? PlanPhoto.decodeLegacy(photosJSON)
+        attachedPhotosJSON.map(PlanPhoto.decode) ?? PlanPhoto.decodeLegacy(photosJSON, planID: id)
     }
+
+    /// False while the plan's photos exist only in the legacy `photos_json` column.
+    var hasPhotoLibrary: Bool { attachedPhotosJSON != nil }
 
     var favoritePhotos: [PlanPhoto] { PlanPhoto.favorites(in: photos) }
 
