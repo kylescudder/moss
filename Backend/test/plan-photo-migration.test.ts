@@ -6,6 +6,7 @@ import { Pool } from 'pg'
 import { z } from 'zod'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { connectDatabase } from '../src/database'
+import { deploymentConfig, identifier } from '../scripts/config'
 
 const testURL = process.env.TEST_DATABASE_URL
 if (!testURL)
@@ -13,22 +14,76 @@ if (!testURL)
     'TEST_DATABASE_URL must point to a disposable PostgreSQL database'
   )
 
+async function migrationsBefore(idx: number) {
+  const folder = await mkdtemp(join(tmpdir(), 'moss-migrations-'))
+  await cp('./drizzle', folder, { recursive: true })
+  const journalFile = join(folder, 'meta/_journal.json')
+  const journal = JSON.parse(await readFile(journalFile, 'utf8'))
+  journal.entries = journal.entries.filter(
+    (entry: { idx: number }) => entry.idx < idx
+  )
+  await writeFile(journalFile, JSON.stringify(journal))
+  return folder
+}
+
+// Herman runs migrations as the owner role, while the DBA owns the publication.
+test('owner-role migrations succeed beside a DBA-owned powersync publication', async () => {
+  const config = await deploymentConfig()
+  const owner = identifier(config.ownerRole)
+  const admin = new Pool({ connectionString: testURL })
+  const name = 'photo_publication_' + crypto.randomUUID().replaceAll('-', '')
+  const folder = await migrationsBefore(10)
+  await admin.query(`create database "${name}" owner ${owner}`)
+  const fixtureURL = new URL(testURL!)
+  fixtureURL.pathname = '/' + name
+  const platform = new Pool({ connectionString: fixtureURL.href, max: 1 })
+  const ownerURL = new URL(fixtureURL.href)
+  ownerURL.searchParams.set('options', `-c role=${config.ownerRole}`)
+  const { db, pool } = connectDatabase(ownerURL.href)
+  try {
+    await platform.query(`alter schema public owner to ${owner}`)
+    await migrate(db, { migrationsFolder: folder })
+    await platform.query('create publication powersync for table public.trips')
+    await migrate(db, { migrationsFolder: './drizzle' })
+    expect(
+      (await pool.query("select to_regclass('public.plan_photos') as name"))
+        .rows[0].name
+    ).toBe('plan_photos')
+    // provision-postgres.ts sync adds plan_photos from app.json syncTables.
+    expect(config.syncTables).toContain('plan_photos')
+    expect(
+      (
+        await platform.query(
+          "select tablename from pg_publication_tables where pubname = 'powersync'"
+        )
+      ).rows.map((row) => row.tablename)
+    ).toEqual(['trips'])
+    // PlanPhotoTests.testLegacyPhotoIDsMatchMigration expects the same ID.
+    expect(
+      (
+        await pool.query(
+          "select public.legacy_plan_photo_id('3f2504e0-4f89-41d3-9a0c-0305e82c3301', '9b2c7f1e-5d3a-4c6b-8e1f-2a4d6c8e0b13')::text as id"
+        )
+      ).rows[0].id
+    ).toBe('16e965fa-af05-4bc3-adac-83282dae160c')
+  } finally {
+    await pool.end()
+    await platform.end()
+    await admin.query(`drop database "${name}" with (force)`)
+    await admin.end()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
 test('upgrade preserves legacy photos as favourites and mirrors old clients without removing new attachments', async () => {
   const admin = new Pool({ connectionString: testURL })
   const name = 'photo_upgrade_' + crypto.randomUUID().replaceAll('-', '')
-  const folder = await mkdtemp(join(tmpdir(), 'moss-photo-upgrade-'))
+  const folder = await migrationsBefore(10)
   await admin.query(`create database "${name}"`)
   const fixtureURL = new URL(testURL!)
   fixtureURL.pathname = '/' + name
   const { db, pool } = connectDatabase(fixtureURL.toString())
   try {
-    await cp('./drizzle', folder, { recursive: true })
-    const journalFile = join(folder, 'meta/_journal.json')
-    const journal = JSON.parse(await readFile(journalFile, 'utf8'))
-    journal.entries = journal.entries.filter(
-      (entry: { idx: number }) => entry.idx < 10
-    )
-    await writeFile(journalFile, JSON.stringify(journal))
     await migrate(db, { migrationsFolder: folder })
     await pool.query(
       "insert into recovery_lease values (1, clock_timestamp(), clock_timestamp(), 'test-photos')"

@@ -89,19 +89,3 @@ streams:
              signed_at, verified_at, verification_source, updated_at
       from iap_entitlements
       where user_id = auth.user_id()
-
-  user_plan_photos:
-    auto_subscribe: true
-    query: select * from plan_photos where owner_id = auth.user_id()
-
-  member_plan_photos:
-    auto_subscribe: true
-    query: |
-      select * from plan_photos
-      where trip_id in (select trip_id from trip_members where user_id = auth.user_id())
-
-  library_plan_photos:
-    auto_subscribe: true
-    query: |
-      select * from plan_photos
-      where owner_id in (select library_id from library_members where user_id = auth.user_id())
