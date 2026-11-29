@@ -4,42 +4,56 @@ import QuickLook
 import SwiftUI
 
 struct PlanPhotosSection: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Binding var photos: [PlanPhoto]
     @Binding var isImporting: Bool
     @State private var selection: [PhotosPickerItem] = []
     @Binding var showCamera: Bool
     @State private var errorMessage: String?
+    @State private var photoToRemove: PlanPhoto?
     @Binding var selectedPhoto: PlanPhoto?
 
     var body: some View {
         Section {
             if !photos.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72))], spacing: Theme.Spacing.md) {
-                    ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
-                        VStack(spacing: Theme.Spacing.sm) {
-                            Button { selectedPhoto = photo } label: {
-                                PlanPhotoThumbnail(photo: photo)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("View photo \(index + 1)")
-                            Button {
-                                guard let position = photos.firstIndex(where: { $0.id == photo.id }) else { return }
-                                photos[position].favoriteSlot = photo.favoriteSlot == nil
-                                    ? PlanPhoto.availableFavoriteSlot(in: photos) : nil
-                            } label: {
-                                Image(systemName: photo.favoriteSlot == nil ? "star" : "star.fill")
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(photo.favoriteSlot == nil ? "Favourite photo \(index + 1)" : "Unfavourite photo \(index + 1)")
-                            .accessibilityValue(photo.favoriteSlot == nil ? "Not a favourite" : "Favourite")
-                            .disabled(isImporting || (photo.favoriteSlot == nil && PlanPhoto.availableFavoriteSlot(in: photos) == nil))
-                            Button(role: .destructive) { photos.removeAll { $0.id == photo.id } } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Remove photo \(index + 1)")
-                            .disabled(isImporting)
+                ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
+                    let layout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: Theme.Spacing.md))
+                        : AnyLayout(HStackLayout(spacing: Theme.Spacing.lg))
+                    layout {
+                        Button { selectedPhoto = photo } label: {
+                            PlanPhotoThumbnail(photo: photo)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("View photo \(index + 1)")
+
+                        Button {
+                            guard let position = photos.firstIndex(where: { $0.id == photo.id }) else { return }
+                            photos[position].favoriteSlot = photo.favoriteSlot == nil
+                                ? PlanPhoto.availableFavoriteSlot(in: photos) : nil
+                        } label: {
+                            Label(photo.favoriteSlot == nil ? "Favourite" : "Favourited",
+                                  systemImage: photo.favoriteSlot == nil ? "star" : "star.fill")
+                                .font(.body.weight(.medium))
+                                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(photo.favoriteSlot == nil ? "Favourite photo \(index + 1)" : "Unfavourite photo \(index + 1)")
+                        .accessibilityValue(photo.favoriteSlot == nil ? "Not a favourite" : "Favourite")
+                        .disabled(isImporting || (photo.favoriteSlot == nil && PlanPhoto.availableFavoriteSlot(in: photos) == nil))
+
+                        Menu {
+                            Button("Remove photo", systemImage: "trash", role: .destructive) {
+                                photoToRemove = photo
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .frame(minWidth: 44, minHeight: 52)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("More options for photo \(index + 1)")
+                        .disabled(isImporting)
                     }
                 }
             }
@@ -61,6 +75,20 @@ struct PlanPhotosSection: View {
             Text("Photos (\(photos.count))")
         } footer: {
             Text("Mark up to three photos as favourites to show them in plan rows. Add as many photos as you like. Images are resized for offline access and shared with anyone who can view this trip. Save the plan to keep your changes.")
+        }
+        .alert("Remove photo?", isPresented: Binding(
+            get: { photoToRemove != nil },
+            set: { if !$0 { photoToRemove = nil } }
+        )) {
+            Button("Remove photo", role: .destructive) {
+                if let photoToRemove {
+                    photos.removeAll { $0.id == photoToRemove.id }
+                }
+                photoToRemove = nil
+            }
+            Button("Cancel", role: .cancel) { photoToRemove = nil }
+        } message: {
+            Text("This photo will be removed from the plan when you save your changes.")
         }
         .onChange(of: selection) { _, items in
             guard !items.isEmpty else { return }
