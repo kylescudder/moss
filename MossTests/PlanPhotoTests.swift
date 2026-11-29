@@ -32,21 +32,27 @@ final class PlanPhotoTests: XCTestCase {
             context.fill(CGRect(x: 0, y: 0, width: 100, height: 60))
         }
         let photo = try PlanPhoto.prepare(XCTUnwrap(image.jpegData(compressionQuality: 1)))
-        var source: PlanPhotoViewer.Coordinator? = PlanPhotoViewer.Coordinator(photo: photo)
+        let other = try PlanPhoto.prepare(XCTUnwrap(image.jpegData(compressionQuality: 0.5)))
+        var source: PlanPhotoViewer.Coordinator? = PlanPhotoViewer.Coordinator(photos: [photo, other])
         let controller = QLPreviewController()
-        XCTAssertEqual(source?.numberOfPreviewItems(in: controller), 1)
+        // Every photo of the plan is a preview item, so the viewer can swipe between them.
+        XCTAssertEqual(source?.numberOfPreviewItems(in: controller), 2)
         let item = try XCTUnwrap(source?.previewController(controller, previewItemAt: 0))
         let url = try XCTUnwrap(item.previewItemURL)
         XCTAssertEqual(try Data(contentsOf: url), photo.jpeg)
         XCTAssertTrue(QLPreviewController.canPreview(item))
+        let otherItem = try XCTUnwrap(source?.previewController(controller, previewItemAt: 1))
+        let otherURL = try XCTUnwrap(otherItem.previewItemURL)
+        XCTAssertEqual(try Data(contentsOf: otherURL), other.jpeg)
 
-        // A second presentation must keep its own file when the first closes.
-        let secondSource = PlanPhotoViewer.Coordinator(photo: photo)
+        // A second presentation must keep its own files when the first closes.
+        let secondSource = PlanPhotoViewer.Coordinator(photos: [photo])
         let secondItem = secondSource.previewController(controller, previewItemAt: 0)
         let secondURL = try XCTUnwrap(secondItem.previewItemURL)
         XCTAssertNotEqual(url, secondURL)
         source = nil
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: otherURL.path))
         XCTAssertEqual(try Data(contentsOf: secondURL), photo.jpeg)
     }
 

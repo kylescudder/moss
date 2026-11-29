@@ -119,9 +119,10 @@ struct PlanPhotoPreviews: View {
                 }
             } else {
                 HStack(spacing: Theme.Spacing.sm) { photoButtons }
+                    .frame(maxWidth: .infinity)
             }
         }
-        .fullScreenCover(item: $selectedPhoto) { PlanPhotoViewer(photo: $0) }
+        .fullScreenCover(item: $selectedPhoto) { PlanPhotoViewer(photos: photos, selected: $0) }
     }
     private var photoButtons: some View {
         ForEach(Array(photos.enumerated()), id: \.element.id) { index, photo in
@@ -134,16 +135,18 @@ struct PlanPhotoPreviews: View {
     }
 }
 
-/// Let iOS handle aspect-fit centring, zooming, sharing and dismissal.
+/// Let iOS handle aspect-fit centring, zooming, swiping between photos, sharing and dismissal.
 struct PlanPhotoViewer: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
-    let photo: PlanPhoto
+    let photos: [PlanPhoto]
+    let selected: PlanPhoto
 
-    func makeCoordinator() -> Coordinator { Coordinator(photo: photo, dismiss: { dismiss() }) }
+    func makeCoordinator() -> Coordinator { Coordinator(photos: photos, dismiss: { dismiss() }) }
 
     func makeUIViewController(context: Context) -> UINavigationController {
         let controller = QLPreviewController()
         controller.dataSource = context.coordinator
+        controller.currentPreviewItemIndex = photos.firstIndex { $0.id == selected.id } ?? 0
         // SwiftUI hosts this controller, so supply the modal dismissal button.
         controller.navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .done, target: context.coordinator, action: #selector(Coordinator.close)
@@ -155,17 +158,20 @@ struct PlanPhotoViewer: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, QLPreviewControllerDataSource {
         private let directory: URL
-        private let url: URL
+        private let urls: [URL]
         private let dismiss: () -> Void
 
-        init(photo: PlanPhoto, dismiss: @escaping () -> Void = {}) {
+        init(photos: [PlanPhoto], dismiss: @escaping () -> Void = {}) {
             self.dismiss = dismiss
-            directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            url = directory.appendingPathComponent("Plan photo.jpg")
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            self.directory = directory
+            urls = photos.indices.map { directory.appendingPathComponent("Photo \($0 + 1).jpg") }
             super.init()
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try photo.jpeg.write(to: url, options: .atomic)
+                for (photo, url) in zip(photos, urls) {
+                    try photo.jpeg.write(to: url, options: .atomic)
+                }
             } catch {
                 Log.error(error, category: "photos")
             }
@@ -173,10 +179,10 @@ struct PlanPhotoViewer: UIViewControllerRepresentable {
 
         @objc func close() { dismiss() }
 
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { urls.count }
 
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
-            url as NSURL
+            urls[index] as NSURL
         }
 
         deinit { try? FileManager.default.removeItem(at: directory) }

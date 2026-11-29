@@ -99,7 +99,7 @@ struct ItineraryItemEditorView: View {
             }
             .sensoryFeedback(.success, trigger: saveCount)
         }
-        .fullScreenCover(item: $selectedPhoto) { PlanPhotoViewer(photo: $0) }
+        .fullScreenCover(item: $selectedPhoto) { PlanPhotoViewer(photos: draft.photos, selected: $0) }
         .sheet(isPresented: $showCamera) {
             PlanCameraPicker { image in
                 showCamera = false
