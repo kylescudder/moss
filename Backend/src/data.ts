@@ -135,9 +135,10 @@ export async function uploadChange(
   if (Object.keys(data).some((key) => !allowed.has(key) && !ignored.has(key))) {
     throw new RequestError('invalid_request', 422, 'Unexpected record field.')
   }
-  const existing = await client.query(`select id from ${table} where id = $1`, [
-    id
-  ])
+  const existing = await client.query(
+    `select ${table === 'plan_photos' ? 'id, owner_id, trip_id, item_id' : 'id'} from ${table} where id = $1`,
+    [id]
+  )
   if (op !== 'put' && existing.rowCount !== 1)
     throw new RequestError('MX003', 403, 'Record is unavailable.')
   if (op === 'delete') {
@@ -159,6 +160,18 @@ export async function uploadChange(
   // An earlier batch may have inserted the trip before a later item failed.
   // A replay succeeds only for a currently existing row visible to this owner.
   if (table === 'trips' && op === 'put' && existing.rowCount === 1) return
+  if (table === 'plan_photos' && op === 'put' && existing.rowCount === 1) {
+    const photo = existing.rows[0]!
+    if (
+      photo.owner_id !== ownerID ||
+      photo.trip_id !== data.trip_id ||
+      photo.item_id !== data.item_id
+    )
+      throw new RequestError('MX003', 422, 'Photo identity cannot change.')
+    // Photo inserts are immutable. A retry must not replay an old favourite
+    // slot over later patches or resurrect a removed attachment.
+    return
+  }
   const keys = Object.keys(data).filter((key) => allowed.has(key))
   const values: unknown[] = keys.map((key) => data[key])
   if (existing.rowCount === 1) {
