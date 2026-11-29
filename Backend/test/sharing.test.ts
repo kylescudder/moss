@@ -895,3 +895,136 @@ test('photo uploads inherit sharing roles and cannot move between plans or reviv
     ).status
   ).toBe(422)
 })
+
+test('retrying photo inserts after a favourite swap preserves accepted changes', async () => {
+  const owner = await account('photo-retry')
+  const tripID = await createTrip(owner.token)
+  const itemID = crypto.randomUUID()
+  expect(
+    (
+      await upload(owner.token, {
+        table: 'itinerary_items',
+        id: itemID,
+        op: 'put',
+        data: { trip_id: tripID, title: 'Retry photos' }
+      })
+    ).status
+  ).toBe(200)
+  const inserts = [1, 2].map((slot) => ({
+    table: 'plan_photos',
+    id: crypto.randomUUID(),
+    op: 'put',
+    data: {
+      owner_id: owner.id,
+      item_id: itemID,
+      trip_id: tripID,
+      jpeg: Buffer.from([0xff, 0xd8, 1, 0xff, 0xd9]).toString('base64'),
+      favorite_slot: String(slot)
+    }
+  }))
+  for (const change of inserts)
+    expect((await upload(owner.token, change)).status).toBe(200)
+  const patch = (id: string, slot: number | null) =>
+    upload(owner.token, {
+      table: 'plan_photos',
+      id,
+      op: 'patch',
+      data: { favorite_slot: slot }
+    })
+  for (const change of inserts)
+    expect((await patch(change.id, null)).status).toBe(200)
+  expect((await patch(inserts[0]!.id, 2)).status).toBe(200)
+  expect((await patch(inserts[1]!.id, 1)).status).toBe(200)
+  expect(
+    (
+      await upload(owner.token, {
+        ...inserts[0],
+        data: { ...inserts[0]!.data, item_id: crypto.randomUUID() }
+      })
+    ).status
+  ).toBe(422)
+  // The server committed the requests but the client never completed its batch.
+  for (const change of inserts)
+    expect((await upload(owner.token, change)).status).toBe(200)
+  for (const [index, slot] of [2, 1].entries()) {
+    const response = await call(
+      '/api/data/plan_photos/' + inserts[index]!.id,
+      owner.token
+    )
+    expect(await response.json()).toMatchObject({ favorite_slot: slot })
+  }
+})
+
+test('photo sync streams return saved photos to owners and accepted trip and library members', async () => {
+  const owner = await account('photo-stream-owner')
+  const member = await account('photo-stream-member')
+  const library = await account('photo-stream-library')
+  const stranger = await account('photo-stream-stranger')
+  const tripID = await createTrip(owner.token)
+  await shareWith(owner, member, 'trip', tripID, 'viewer')
+  await shareWith(owner, library, 'library', owner.id, 'viewer')
+  const itemID = crypto.randomUUID()
+  expect(
+    (
+      await upload(owner.token, {
+        table: 'itinerary_items',
+        id: itemID,
+        op: 'put',
+        data: { trip_id: tripID, title: 'Synced photo' }
+      })
+    ).status
+  ).toBe(200)
+  const photoID = crypto.randomUUID()
+  expect(
+    (
+      await upload(owner.token, {
+        table: 'plan_photos',
+        id: photoID,
+        op: 'put',
+        data: {
+          trip_id: tripID,
+          item_id: itemID,
+          jpeg: Buffer.from([0xff, 0xd8, 1, 0xff, 0xd9]).toString('base64'),
+          favorite_slot: '1'
+        }
+      })
+    ).status
+  ).toBe(200)
+  const config = Bun.YAML.parse(
+    await Bun.file('deploy/powersync/sync-config.yaml').text()
+  ) as {
+    streams: Record<string, { auto_subscribe: boolean; query: string }>
+  }
+  const synced = async (userID: string) => {
+    const ids = new Set<string>()
+    for (const name of [
+      'user_plan_photos',
+      'member_plan_photos',
+      'library_plan_photos'
+    ]) {
+      const stream = config.streams[name]
+      expect(stream?.auto_subscribe).toBe(true)
+      const rows = await pool.query(
+        stream!.query.replaceAll('auth.user_id()', '$1'),
+        [userID]
+      )
+      for (const row of rows.rows) ids.add(row.id)
+    }
+    return ids
+  }
+  for (const user of [owner, member, library])
+    expect((await synced(user.id)).has(photoID)).toBe(true)
+  expect((await synced(stranger.id)).has(photoID)).toBe(false)
+  // Tombstones must also sync, otherwise another device retains the photo.
+  expect(
+    (
+      await upload(owner.token, {
+        table: 'plan_photos',
+        id: photoID,
+        op: 'delete'
+      })
+    ).status
+  ).toBe(200)
+  for (const user of [owner, member, library])
+    expect((await synced(user.id)).has(photoID)).toBe(true)
+})

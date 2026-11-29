@@ -20,6 +20,22 @@ streams:
     auto_subscribe: true
     query: select * from itinerary_items where owner_id = auth.user_id()
 
+  user_plan_photos:
+    auto_subscribe: true
+    query: select * from plan_photos where owner_id = auth.user_id()
+
+  member_plan_photos:
+    auto_subscribe: true
+    query: |
+      select * from plan_photos
+      where trip_id in (select trip_id from trip_members where user_id = auth.user_id())
+
+  library_plan_photos:
+    auto_subscribe: true
+    query: |
+      select * from plan_photos
+      where owner_id in (select library_id from library_members where user_id = auth.user_id())
+
   # --- sharing -------------------------------------------------------------
   # A trip is shared through trip_members; every trip an account owns is
   # shared through library_members (library_id = the owner's profile ID).
