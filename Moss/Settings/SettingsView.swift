@@ -20,6 +20,7 @@ struct SettingsView: View {
                 Picker("Theme", selection: $appearance) {
                     ForEach(Appearance.allCases) { Text($0.label).tag($0) }
                 }
+                MapRouteColorPicker()
             }
 
             Section("Profile") {
