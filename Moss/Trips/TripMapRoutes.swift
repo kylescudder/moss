@@ -12,7 +12,7 @@ struct TripMapRouteInput: Equatable, Identifiable {
 
     static func inputs(for items: [ItineraryItem], coordinates: [String: CLLocationCoordinate2D]) -> [Self] {
         items.compactMap { item in
-            guard item.kind == .transport, let mode = item.transportMode,
+            guard item.kind == .transport, let mode = item.transportMode, mode.supportsMapRoute,
                   let from = coordinates["\(item.id):from"],
                   let to = coordinates["\(item.id):to"] else { return nil }
             return Self(id: item.id, fromLatitude: from.latitude, fromLongitude: from.longitude,
@@ -67,10 +67,11 @@ final class TripMapRoutes: ObservableObject {
         generation = token
         polylines = [:]
         unavailable = []
-        isLoading = !inputs.isEmpty
+        let supportedInputs = inputs.filter { $0.mode.supportsMapRoute }
+        isLoading = !supportedInputs.isEmpty
         defer { if generation == token { isLoading = false } }
         // Serial requests avoid bursts, and toggling visibility reuses successful routes.
-        for input in inputs {
+        for input in supportedInputs {
             guard !Task.isCancelled, generation == token else { return }
             if let (cachedInput, polyline) = cache[input.id], cachedInput == input {
                 polylines[input.id] = polyline
@@ -95,6 +96,9 @@ final class TripMapRoutes: ObservableObject {
 }
 
 extension TransportMode {
+    /// MapKit exposes transit ETAs, but no transit route geometry.
+    var supportsMapRoute: Bool { self != .transit }
+
     var mapsDirectionsMode: String {
         switch self {
         case .transit: MKLaunchOptionsDirectionsModeTransit

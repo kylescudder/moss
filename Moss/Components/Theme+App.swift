@@ -17,5 +17,7 @@ extension Theme {
 extension Theme.Colors {
     /// The moss-ball green used by the app icon and site.
     static let moss = Color(red: 0.18, green: 0.41, blue: 0.24)
+    /// Keep the selected route colour distinct from either map appearance.
+    static let mapRouteOutline = Color.black.opacity(0.85)
     static let lichen = Color(red: 0.77, green: 0.84, blue: 0.70)
 }

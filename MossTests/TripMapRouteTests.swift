@@ -19,15 +19,18 @@ final class TripMapRouteTests: XCTestCase {
     func testOnlyCompleteTransportPlansProduceRouteInputs() {
         var transport = ItineraryItem(id: UUID(), tripID: UUID(), ownerID: UUID(), kind: .transport,
                                       title: "Train", locationName: "From", destinationName: "To",
-                                      transportMode: .transit, startsAt: Date(timeIntervalSince1970: 1_800_000_000), sortOrder: 0)
+                                      transportMode: .walking, startsAt: Date(timeIntervalSince1970: 1_800_000_000), sortOrder: 0)
         let coordinates = ["\(transport.id):from": CLLocationCoordinate2D(latitude: 51.5, longitude: -0.1),
                            "\(transport.id):to": CLLocationCoordinate2D(latitude: 51.6, longitude: -0.2)]
         let result = TripMapRouteInput.inputs(for: [transport], coordinates: coordinates)
         XCTAssertEqual(result.count, 1)
-        XCTAssertEqual(result.first?.mode, .transit)
+        XCTAssertEqual(result.first?.mode, .walking)
         XCTAssertEqual(result.first?.departure, transport.startsAt)
         XCTAssertEqual(result.first?.toLatitude, 51.6)
         XCTAssertTrue(TripMapRouteInput.inputs(for: [transport], coordinates: [:]).isEmpty)
+        transport.transportMode = .transit
+        XCTAssertTrue(TripMapRouteInput.inputs(for: [transport], coordinates: coordinates).isEmpty)
+        XCTAssertEqual(TripMapPlace.places(for: [transport]).count, 2, "Transit keeps both endpoint pins")
         transport.transportMode = nil
         XCTAssertTrue(TripMapRouteInput.inputs(for: [transport], coordinates: coordinates).isEmpty)
         transport.transportMode = .walking
@@ -46,6 +49,32 @@ final class TripMapRouteTests: XCTestCase {
             XCTAssertEqual(request.departureDate, departure)
             XCTAssertFalse(request.requestsAlternateRoutes)
         }
+    }
+
+    func testTransitNeverRequestsEmbeddedGeometryOrOffersRetry() async {
+        let provider = RouteFixture()
+        provider.shouldFail = true
+        let model = TripMapRoutes(provider: provider)
+        let transit = input(mode: .transit)
+        await model.load([transit])
+        await model.load([transit])
+        XCTAssertTrue(provider.requests.isEmpty)
+        XCTAssertTrue(model.polylines.isEmpty)
+        XCTAssertTrue(model.unavailable.isEmpty)
+        XCTAssertFalse(model.isLoading)
+        XCTAssertEqual(TransportMode.transit.mapsDirectionsMode, MKLaunchOptionsDirectionsModeTransit)
+    }
+
+    func testMixedTripDrawsSupportedModesAndSkipsTransit() async {
+        let provider = RouteFixture()
+        provider.result = Self.polyline()
+        let model = TripMapRoutes(provider: provider)
+        let supported = [input(mode: .walking), input(mode: .driving), input(mode: .cycling)]
+        let transit = input(mode: .transit)
+        await model.load([transit] + supported)
+        XCTAssertEqual(provider.requests, supported)
+        XCTAssertEqual(Set(model.polylines.keys), Set(supported.map(\.id)))
+        XCTAssertTrue(model.unavailable.isEmpty)
     }
 
     func testReturnedGeometryIsCachedAndModeChangesRequestANewRoute() async {
@@ -72,7 +101,7 @@ final class TripMapRouteTests: XCTestCase {
     func testUnavailableRouteDoesNotDrawAStraightLineAndCanBeRetried() async {
         let provider = RouteFixture()
         let model = TripMapRoutes(provider: provider)
-        let request = input(mode: .transit)
+        let request = input(mode: .walking)
         await model.load([request])
         XCTAssertTrue(model.polylines.isEmpty)
         XCTAssertEqual(model.unavailable, [request.id])

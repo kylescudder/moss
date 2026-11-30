@@ -30,6 +30,7 @@ struct TripMapView: View {
     let canEdit: Bool
     let editItem: (ItineraryItem) -> Void
     let setVisited: (Bool, ItineraryItem) async -> Bool
+    @AppStorage(MapRouteColor.storageKey) private var routeColor: MapRouteColor = .yellow
     @StateObject private var locations = TripMapPlaces()
     @StateObject private var routes = TripMapRoutes()
     @State private var routeRetry = 0
@@ -73,7 +74,11 @@ struct TripMapView: View {
                             ForEach(routeInputs) { input in
                                 if let polyline = routes.polylines[input.id] {
                                     MapPolyline(polyline)
-                                        .stroke(Theme.Colors.accent, lineWidth: 4)
+                                        .stroke(Theme.Colors.mapRouteOutline,
+                                                style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
+                                    MapPolyline(polyline)
+                                        .stroke(routeColor.color,
+                                                style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
                                 }
                             }
                         }
@@ -96,12 +101,15 @@ struct TripMapView: View {
                         position = .automatic
                         selection = nil
                     }
-                    Toggle("Transport routes", isOn: $showsTravelLines)
+                    Toggle("Walking, driving & cycling routes", isOn: $showsTravelLines)
                     if showsTravelLines {
-                        Text("Apple Maps routes use each transport plan's travel mode. Routes may be unavailable for some modes or places.")
+                        Text("Walking, driving and cycling routes are shown where available.")
                             .font(.caption)
                             .foregroundStyle(Theme.Colors.textSecondary)
                     }
+                    Text("Transit routes open in Apple Maps. Select a transit pin or expand Places below to open a journey.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.Colors.textSecondary)
                     Text("\(locatedItems.filter { $0.visitedAt != nil }.count) of \(locatedItems.count) plans visited")
                         .font(.headline)
                     Text("Visit progress is shared with everyone on this trip. Marking a transport plan updates both endpoints.")
@@ -206,11 +214,15 @@ struct TripMapView: View {
             if item.kind == .transport {
                 if let mode = item.transportMode,
                    let from = item.locationName?.nilIfBlank, let to = item.destinationName?.nilIfBlank {
-                    if showsTravelLines, routes.unavailable.contains(item.id) {
+                    if !mode.supportsMapRoute {
+                        Text("Transit routes open in Apple Maps.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                    } else if showsTravelLines, routes.unavailable.contains(item.id) {
                         Label("Route unavailable for \(mode.label.lowercased())", systemImage: "exclamationmark.circle")
                             .font(.caption)
                     }
-                    Button("Open route in Apple Maps", systemImage: "arrow.triangle.turn.up.right.diamond") {
+                    Button(mode == .transit ? "Open transit route in Apple Maps" : "Open route in Apple Maps", systemImage: "arrow.triangle.turn.up.right.diamond") {
                         guard let fromCoordinate = locations.coordinates["\(item.id):from"],
                               let toCoordinate = locations.coordinates["\(item.id):to"] else { return }
                         let source = MKMapItem(placemark: MKPlacemark(coordinate: fromCoordinate))
@@ -221,7 +233,7 @@ struct TripMapView: View {
                     }
                     .disabled(locations.coordinates["\(item.id):from"] == nil || locations.coordinates["\(item.id):to"] == nil)
                 } else {
-                    Text("Add From, To and a travel mode to this plan to show its route.")
+                    Text("Add From, To and a travel mode to this plan to open its route.")
                         .font(.caption)
                         .foregroundStyle(Theme.Colors.textSecondary)
                 }

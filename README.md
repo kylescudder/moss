@@ -8,7 +8,7 @@ including deleted trips.
 
 ## Features
 
-- Whole-trip map with plan pins, transport endpoints, optional Apple Maps transport route overlays and shared manual visit progress.
+- Whole-trip map with plan pins, transport endpoints, optional Apple Maps walking, driving and cycling route overlays, transit journeys that open in Apple Maps and shared manual visit progress.
 
 - Email/password, Sign in with Apple and Google sign-in (Better Auth on the Herman API)
 - Offline-first SQLite mirrored to PostgreSQL on Herman through self-hosted PowerSync
@@ -236,4 +236,4 @@ The editable Liquid Glass app icon is `Moss/Resources/Moss.icon` (open it with
 Xcode's Icon Composer). The same moss-ball mark is used by the in-app logo and
 the site.
 
-Trip maps require Apple Maps searches to place pins. Visit progress saves offline and syncs with plans; deploy backend migration `0009_plan-visits` and the API before releasing the native feature.
+Choose a route colour in Settings › Appearance; the choice is saved on this device and applies to every trip map. Trip maps require Apple Maps searches to place pins. Walking, driving and cycling routes can be drawn in the trip map; transit keeps its endpoint pins and opens in Apple Maps because MapKit does not provide transit route geometry. Visit progress saves offline and syncs with plans; deploy backend migration `0009_plan-visits` and the API before releasing the native feature.
