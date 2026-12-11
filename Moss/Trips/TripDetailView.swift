@@ -9,14 +9,19 @@ struct TripDetailView: View {
     @State private var itemToEdit: ItineraryItem?
     @State private var showDeleteConfirm = false
     @State private var showSharing = false
+    @State private var searchText = ""
 
     private var trip: Trip? {
         services.trips.trips.first { $0.id == tripID }
     }
 
+    private var isSearching: Bool {
+        !PlanSearch.terms(in: searchText).isEmpty
+    }
+
     private var days: [(Date, [ItineraryItem])] {
         let calendar = Calendar.current
-        let items = services.itinerary.items(for: tripID)
+        let items = PlanSearch.filter(services.itinerary.items(for: tripID), query: searchText)
         let groups = Dictionary(grouping: items) { item in
             calendar.startOfDay(for: item.startsAt ?? trip?.startsAt ?? Date())
         }
@@ -44,38 +49,15 @@ struct TripDetailView: View {
         let canEdit = services.canEdit(trip)
         let isOwner = services.isOwner(of: trip)
         return List {
-            Section {
-                VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                    if let summary = services.sharingSummary(for: trip) {
-                        Label(
-                            isOwner ? summary : "\(summary) · \(services.role(for: trip)?.label ?? ShareRole.viewer.label)",
-                            systemImage: "person.2"
-                        )
-                        .captionSecondary()
-                    }
-                    Label(trip.destination, systemImage: "mappin.and.ellipse")
-                        .font(.title3.weight(.semibold))
-                    if let range = trip.dateRangeText {
-                        Label(range, systemImage: "calendar")
-                            .foregroundStyle(Theme.Colors.textSecondary)
-                    }
-                    if let notes = trip.notes {
-                        Text(notes)
-                            .foregroundStyle(Theme.Colors.textSecondary)
-                    }
-                }
-                .padding(.vertical, Theme.Spacing.xs)
+            // While searching, only matching plans are listed so results start at the top.
+            if !isSearching {
+                header(for: trip, isOwner: isOwner)
             }
 
-            Section {
-                NavigationLink {
-                    TripMapScreen(trip: trip)
-                } label: {
-                    Label("Trip map", systemImage: "map")
-                }
-            }
-
-            if days.isEmpty {
+            if isSearching && days.isEmpty {
+                ContentUnavailableView.search(text: searchText)
+                    .listRowBackground(Color.clear)
+            } else if days.isEmpty {
                 Section {
                     EmptyState(
                         systemImage: "calendar.badge.plus",
@@ -107,6 +89,7 @@ struct TripDetailView: View {
                 }
             }
         }
+        .searchable(text: $searchText, prompt: "Search plans")
         .toolbar {
             if canEdit {
                 ToolbarItem(placement: .primaryAction) {
@@ -166,6 +149,40 @@ struct TripDetailView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The trip and its plans are removed from every device, including the devices of everyone it's shared with. Deleting a trip doesn't restore a free trip.")
+        }
+    }
+
+    @ViewBuilder
+    private func header(for trip: Trip, isOwner: Bool) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                if let summary = services.sharingSummary(for: trip) {
+                    Label(
+                        isOwner ? summary : "\(summary) · \(services.role(for: trip)?.label ?? ShareRole.viewer.label)",
+                        systemImage: "person.2"
+                    )
+                    .captionSecondary()
+                }
+                Label(trip.destination, systemImage: "mappin.and.ellipse")
+                    .font(.title3.weight(.semibold))
+                if let range = trip.dateRangeText {
+                    Label(range, systemImage: "calendar")
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                }
+                if let notes = trip.notes {
+                    Text(notes)
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                }
+            }
+            .padding(.vertical, Theme.Spacing.xs)
+        }
+
+        Section {
+            NavigationLink {
+                TripMapScreen(trip: trip)
+            } label: {
+                Label("Trip map", systemImage: "map")
+            }
         }
     }
 }
