@@ -37,23 +37,31 @@ final class TripMapPlaces: ObservableObject {
     typealias Resolver = @MainActor (String, String) async throws -> CLLocationCoordinate2D?
 
     private func resolve(_ location: String, destination: String) async throws -> MKMapItem? {
-        let request = MKLocalSearch.Request()
-        request.naturalLanguageQuery = location
         // Bias short place names toward the trip, without altering full addresses.
-        if let region = regions[destination] {
-            request.region = region
-        } else {
+        var region = regions[destination]
+        if region == nil {
             let regionRequest = MKLocalSearch.Request()
             regionRequest.naturalLanguageQuery = destination
-            let regionSearch = MKLocalSearch(request: regionRequest)
-            if let regionResponse = try? await regionSearch.start() {
+            if let regionResponse = try? await MKLocalSearch(request: regionRequest).start() {
                 regions[destination] = regionResponse.boundingRegion
-                request.region = regionResponse.boundingRegion
+                region = regionResponse.boundingRegion
             }
         }
+        let first = try await search(location, region: region)
+        // "Name, street" can match something on that street that only mentions the
+        // name, such as a taxi stand, so check the name on its own as well.
+        guard let name = PlaceMatching.leadingName(of: location),
+              PlaceMatching.score(first?.name, name: name) < 1 else { return first }
+        let named = try? await search(name, region: region)
+        return PlaceMatching.better(first, named, name: name)
+    }
+
+    private func search(_ query: String, region: MKCoordinateRegion?) async throws -> MKMapItem? {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        if let region { request.region = region }
         try Task.checkCancellation()
-        let search = MKLocalSearch(request: request)
-        let response = try await search.start()
+        let response = try await MKLocalSearch(request: request).start()
         try Task.checkCancellation()
         return response.mapItems.first
     }
@@ -100,5 +108,52 @@ final class TripMapPlaces: ObservableObject {
                 Log.error(error, category: "trip-map.search")
             }
         }
+    }
+}
+
+/// Chooses between Apple Maps results by how well their names match the place
+/// name someone typed.
+enum PlaceMatching {
+    /// The furthest a name-only match may be from the full text's match.
+    static let maxNameOnlyDistance: CLLocationDistance = 10_000
+
+    /// The text before the first comma, when there is more after it.
+    static func leadingName(of location: String) -> String? {
+        guard let comma = location.firstIndex(of: ",") else { return nil }
+        let name = location[..<comma].trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = location[location.index(after: comma)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !rest.isEmpty else { return nil }
+        return name
+    }
+
+    /// The share of the name's words found in the result's own name. Bracketed
+    /// text is ignored, so "Great Russell Street (British Museum)" doesn't count
+    /// as the British Museum.
+    static func score(_ candidate: String?, name: String) -> Double {
+        let wanted = words(name)
+        guard let candidate, !wanted.isEmpty else { return 0 }
+        let found = Set(words(candidate.replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression)))
+        return Double(wanted.filter(found.contains).count) / Double(wanted.count)
+    }
+
+    static func better(_ first: MKMapItem?, _ named: MKMapItem?, name: String) -> MKMapItem? {
+        guard let named, score(named.name, name: name) > score(first?.name, name: name) else { return first }
+        if let first {
+            let from = first.placemark.coordinate
+            let to = named.placemark.coordinate
+            let distance = CLLocation(latitude: from.latitude, longitude: from.longitude)
+                .distance(from: CLLocation(latitude: to.latitude, longitude: to.longitude))
+            guard distance <= maxNameOnlyDistance else { return first }
+        }
+        return named
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .replacingOccurrences(of: "&", with: " and ")
+            .replacingOccurrences(of: "'", with: "")
+            .replacingOccurrences(of: "\u{2019}", with: "")
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && $0 != "the" }
     }
 }
