@@ -150,7 +150,7 @@ struct TripDetailView: View {
             if services.canEdit(trip) {
                 ItineraryItemEditorView(trip: trip, item: item)
             } else {
-                ItineraryItemDetailView(item: item)
+                ItineraryItemDetailView(item: item, tripDestination: trip.destination)
             }
         }
         .sheet(isPresented: $showEditTrip) {

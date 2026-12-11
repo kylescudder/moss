@@ -34,6 +34,7 @@ final class TripMapTests: XCTestCase {
         await model.load(places, destination: "Lisbon") { _, _ in CLLocationCoordinate2D(latitude: 38.69, longitude: -9.21) }
         XCTAssertTrue(model.unavailable.isEmpty)
         XCTAssertEqual(model.coordinates[places[0].id]?.latitude, 38.69)
+        XCTAssertTrue(model.mapItems.isEmpty, "Injected resolvers return coordinates without an Apple Maps place")
         await model.load(places, destination: "Lisbon") { _, _ in
             XCTFail("Resolved places should be cached during this map session")
             return nil
@@ -53,6 +54,7 @@ final class TripMapTests: XCTestCase {
         let coordinate = try XCTUnwrap(model.coordinates[places[0].id])
         XCTAssertEqual(coordinate.latitude, 51.5194, accuracy: 0.02)
         XCTAssertEqual(coordinate.longitude, -0.1270, accuracy: 0.02)
+        XCTAssertNotNil(model.mapItems[places[0].id], "Plans show the matched Apple Maps place")
         XCTAssertTrue(model.unavailable.isEmpty)
     }
 

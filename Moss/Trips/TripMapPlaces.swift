@@ -26,14 +26,17 @@ struct TripMapPlace: Identifiable, Equatable, Sendable {
 final class TripMapPlaces: ObservableObject {
     @Published private(set) var coordinates: [String: CLLocationCoordinate2D] = [:]
     @Published private(set) var unavailable: Set<String> = []
+    /// The matched Apple Maps place, so a plan can show its address and open it in Maps.
+    @Published private(set) var mapItems: [String: MKMapItem] = [:]
     @Published private(set) var isLoading = false
     private var generation = UUID()
     private var cache: [String: CLLocationCoordinate2D] = [:]
+    private var mapItemCache: [String: MKMapItem] = [:]
     private var regions: [String: MKCoordinateRegion] = [:]
 
     typealias Resolver = @MainActor (String, String) async throws -> CLLocationCoordinate2D?
 
-    private func resolve(_ location: String, destination: String) async throws -> CLLocationCoordinate2D? {
+    private func resolve(_ location: String, destination: String) async throws -> MKMapItem? {
         let request = MKLocalSearch.Request()
         request.naturalLanguageQuery = location
         // Bias short place names toward the trip, without altering full addresses.
@@ -52,13 +55,14 @@ final class TripMapPlaces: ObservableObject {
         let search = MKLocalSearch(request: request)
         let response = try await search.start()
         try Task.checkCancellation()
-        return response.mapItems.first?.placemark.coordinate
+        return response.mapItems.first
     }
 
     func load(_ places: [TripMapPlace], destination: String, resolver: Resolver? = nil) async {
         let token = UUID()
         generation = token
         coordinates = [:]
+        mapItems = [:]
         unavailable = []
         isLoading = !places.isEmpty
         defer { if generation == token { isLoading = false } }
@@ -67,19 +71,26 @@ final class TripMapPlaces: ObservableObject {
             let key = "\(destination)\n\(place.location)"
             if let cached = cache[key] {
                 coordinates[place.id] = cached
+                mapItems[place.id] = mapItemCache[key]
                 continue
             }
             do {
                 let coordinate: CLLocationCoordinate2D?
+                var mapItem: MKMapItem?
                 if let resolver {
                     coordinate = try await resolver(place.location, destination)
                 } else {
-                    coordinate = try await resolve(place.location, destination: destination)
+                    mapItem = try await resolve(place.location, destination: destination)
+                    coordinate = mapItem?.placemark.coordinate
                 }
                 guard !Task.isCancelled, generation == token else { return }
                 if let coordinate, CLLocationCoordinate2DIsValid(coordinate) {
                     cache[key] = coordinate
                     coordinates[place.id] = coordinate
+                    if let mapItem {
+                        mapItemCache[key] = mapItem
+                        mapItems[place.id] = mapItem
+                    }
                 } else {
                     unavailable.insert(place.id)
                 }
