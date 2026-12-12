@@ -4,13 +4,19 @@ import SwiftUI
 struct ItineraryItemDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let item: ItineraryItem
+    let tripDestination: String
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Details") {
                     LabeledContent("Type") {
-                        Label(item.kind.label, systemImage: item.kind.symbol)
+                        // A Label here is laid out as two stacked values, leaving a tall empty row.
+                        HStack(spacing: Theme.Spacing.sm) {
+                            Image(systemName: item.kind.symbol)
+                                .foregroundStyle(Theme.Colors.accent)
+                            Text(item.kind.label)
+                        }
                     }
                     LabeledContent("Title", value: item.title)
                     if item.kind == .transport, let mode = item.transportMode {
@@ -23,6 +29,8 @@ struct ItineraryItemDetailView: View {
                         LabeledContent("To", value: destinationName)
                     }
                 }
+
+                PlanMapSection(item: item, tripDestination: tripDestination)
 
                 Section("When") {
                     if let startsAt = item.startsAt {

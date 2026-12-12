@@ -13,6 +13,8 @@ struct ItineraryItemEditorView: View {
     @State private var cameraError: String?
     @State private var saveCount = 0
     @State private var travelTimeRequest: TravelTimeRequest?
+    /// Identifies a new plan's map places before it is saved.
+    @State private var previewID = UUID()
 
     init(trip: Trip, item: ItineraryItem? = nil) {
         self.trip = trip
@@ -44,6 +46,8 @@ struct ItineraryItemEditorView: View {
                         LocationSearchField(title: "Location", text: $draft.locationName)
                     }
                 }
+
+                PlanMapSection(item: mapPreview, tripDestination: trip.destination, debounce: .milliseconds(700))
 
                 Section("When") {
                     DatePicker("Starts", selection: $draft.startsAt)
@@ -121,6 +125,23 @@ struct ItineraryItemEditorView: View {
             }
             .ignoresSafeArea()
         }
+    }
+
+    /// The plan as currently edited, so the map follows the location fields.
+    private var mapPreview: ItineraryItem {
+        let isTransport = draft.kind == .transport
+        return ItineraryItem(
+            id: itemToEdit?.id ?? previewID,
+            tripID: trip.id,
+            ownerID: trip.ownerID,
+            kind: draft.kind,
+            title: draft.title.nilIfBlank ?? "New plan",
+            locationName: draft.locationName.nilIfBlank,
+            destinationName: isTransport ? draft.destinationName.nilIfBlank : nil,
+            transportMode: isTransport ? draft.transportMode : nil,
+            startsAt: draft.startsAt,
+            sortOrder: 0
+        )
     }
 
     private func save() async {
