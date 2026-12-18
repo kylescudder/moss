@@ -55,6 +55,13 @@ struct E2EFixture {
         let _: [String: Int] = try request("POST", "sessions/revoke", body: ["email": account.email])
     }
 
+    /// The account's sessions on the server. The fixture ends any session
+    /// account creation left, so these are the app's.
+    func sessionCount(of account: Account) throws -> Int {
+        let result: [String: Int] = try request("POST", "sessions", body: ["email": account.email])
+        return result["count"] ?? -1
+    }
+
     func trips(of account: Account) throws -> [ServerTrip] {
         try request("POST", "trips", body: ["email": account.email])
     }

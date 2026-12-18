@@ -145,6 +145,12 @@ try {
           const account = await active.createAccount({
             verified: body.verified !== false
           })
+          // Signing up and verifying can leave a session of the harness's
+          // own. End it, so session counts below are the app's alone.
+          await active.admin.query(
+            'delete from auth_session where user_id = $1',
+            [account.id]
+          )
           return json({
             id: account.id,
             email: account.email,
@@ -175,6 +181,13 @@ try {
             [String(body.email)]
           )
           return json({ revoked: result.rowCount ?? 0 })
+        }
+        if (path === '/sessions') {
+          const result = await active.admin.query(
+            'select count(*)::int as count from auth_session where user_id = (select id from auth_user where email = $1)',
+            [String(body.email)]
+          )
+          return json({ count: result.rows[0]?.count ?? 0 })
         }
         if (path === '/trips') {
           const rows = await active.admin.query(

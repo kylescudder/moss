@@ -46,8 +46,15 @@ final class AuthFlowUITests: MossUITestCase {
         let account = try fixture.createAccount()
         signIn(account)
         waitForTrips()
+        XCTAssertEqual(try fixture.sessionCount(of: account), 1, "Signing in did not leave exactly one session")
         signOut()
         waitForSignIn()
+        // Signing out must end the session on the server, not just forget it.
+        let deadline = Date().addingTimeInterval(15)
+        while try fixture.sessionCount(of: account) > 0, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertEqual(try fixture.sessionCount(of: account), 0, "Signing out left the session on the server")
 
         relaunch()
         waitForSignIn()
