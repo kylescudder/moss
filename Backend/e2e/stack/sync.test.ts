@@ -214,10 +214,11 @@ test('a refused change is acknowledged and the next queued change still uploads'
   const ownerPhone = phone(owner, 'queue')
   // An itinerary item for a trip that does not exist is invalid (MX003), and
   // must not hold back the valid trip queued after it.
+  const orphan = crypto.randomUUID()
   await ownerPhone.db.execute(
     'insert into itinerary_items(id, owner_id, trip_id, kind, title, starts_at, sort_order) values (?, ?, ?, ?, ?, ?, ?)',
     [
-      crypto.randomUUID(),
+      orphan,
       owner.id,
       crypto.randomUUID(),
       'activity',
@@ -235,6 +236,18 @@ test('a refused change is acknowledged and the next queued change still uploads'
     true
   )
   expect((await serverTrip(trip.id))?.title).toBe('After the refusal')
+  // The refused row is rolled back on the phone once PowerSync restores
+  // server state, while the accepted trip stays.
+  await ownerPhone.waitFor(
+    'select id from itinerary_items where id = ?',
+    [orphan],
+    (rows) => rows.length === 0
+  )
+  await ownerPhone.waitFor(
+    'select id from trips where id = ?',
+    [trip.id],
+    (rows) => rows.length === 1
+  )
 })
 
 test('writes wait while the backup snapshot is stale and succeed once it is fresh', async () => {
