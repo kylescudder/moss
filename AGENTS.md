@@ -55,7 +55,7 @@ bun run preview                            # previews the production build
 cd Site && bun run format:check            # check Astro/CSS formatting with Prettier
 ```
 
-`MossTests` contains focused trip-creation, quota, widget and model tests; `Shared*Tests.swift` are identical in every app. Every test file imports the app as `@testable import AppUnderTest`, which the test target's `-module-alias AppUnderTest=Moss` flag in `project.yml` maps to the `Moss` module. There is no iOS linter or formatter configured. The Astro site has `format` and `format:check` scripts under `Site/package.json`; don't invent additional validation commands.
+`MossTests` contains focused trip-creation, quota, widget and model tests; `Shared*Tests.swift` are identical in every app. Every test file imports the app as `@testable import AppUnderTest`, which the test target's `-module-alias AppUnderTest=Moss` flag in `project.yml` maps to the `Moss` module. The five live Apple Maps tests are skipped in the `Moss` scheme and run only through the `MossLiveMaps` scheme. `MossUITests` drives the real app against a local stack: `cd Backend && bun run test:ios-e2e` runs the `MossE2E` scheme against the production API build, PostgreSQL and the pinned PowerSync container (Docker), because the app creates a trip only after PowerSync has delivered the account's allowance row. The harness creates its own simulator, accounts and database, launches the app with the debug-only `-E2EResetLocalState` argument, and writes results, screenshots and logs to `build/e2e/`. `sh Scripts/check-test-hygiene.sh <test folders>` rejects focused, skipped, retried or placeholder tests in every app. There is no iOS linter or formatter configured. The Astro site has `format` and `format:check` scripts under `Site/package.json`; don't invent additional validation commands.
 
 ## Backend
 
@@ -87,7 +87,13 @@ and PowerSync config together through deploy-core.
 Backend checks: `cd Backend && bun install --frozen-lockfile`, `bun run typecheck`,
 `bun run lint`, `bun run format:check`, `TEST_DATABASE_URL=... bun test`,
 `bun run build`. Tests require a disposable PostgreSQL database and create/drop
-additional fixture databases. Never point them at production. Native runtime and
+additional fixture databases. Never point them at production. `bun run test:backend`
+starts its own disposable PostgreSQL (Homebrew `postgresql@18`, else Docker) and
+runs the same tests; `bun run test:stack` runs the production API build with
+PostgreSQL and the pinned PowerSync image (Docker) and drives it with
+`@powersync/node` devices under `e2e/stack/`. Only Brevo is replaced, through the
+development-only `BREVO_API_URL`. Both write JUnit results under `artifacts/` and
+fail on any failed, skipped or repeated test or a count below `e2e/minimum-tests.ts`. Native runtime and
 screenshots require a functioning simulator; build-only checks are not flow proof.
 
 ## Push notifications

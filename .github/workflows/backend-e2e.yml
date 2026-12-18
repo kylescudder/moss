@@ -1,0 +1,60 @@
+name: Backend end-to-end
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'Backend/**'
+      - 'Moss/Sync/SyncAppConfiguration.swift'
+      - 'Scripts/check-test-hygiene.sh'
+      - 'Scripts/e2e/**'
+      - 'MossTests/**'
+      - 'MossUITests/**'
+      - '.github/workflows/backend-e2e.yml'
+permissions:
+  contents: read
+concurrency:
+  group: backend-e2e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  stack:
+    name: API, PostgreSQL and PowerSync journeys
+    # The pinned PowerSync image is Herman's linux/arm64 build, so the stack
+    # runs on arm64 with the exact image production runs.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: Backend
+    env:
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Reject focused, skipped or placeholder tests
+        working-directory: .
+        run: sh Scripts/check-test-hygiene.sh Backend/test Backend/e2e MossTests MossUITests
+      - name: Lint
+        run: bunx --no-install eslint .
+      - name: Typecheck
+        run: bunx --no-install tsc --noEmit
+      # The existing integration suite, with its results checked for failed,
+      # skipped or missing tests (PostgreSQL runs in Docker here).
+      - name: Backend integration tests
+        run: bun run test:backend
+      # The production API entry point with PostgreSQL and the pinned PowerSync
+      # container; only Brevo is replaced, at its network boundary.
+      - name: Stack journeys
+        run: bun run test:stack
+      - name: Save reports and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-e2e
+          retention-days: 7
+          path: Backend/artifacts/

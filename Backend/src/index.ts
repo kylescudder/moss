@@ -7,14 +7,35 @@ import { NotificationSpool } from './notification-spool'
 import { processNotification } from './iap'
 
 const settings = loadSettings()
+
+/** Sends Brevo requests to BREVO_API_URL when set (local end-to-end runs). */
+function brevoFetch(override: string | undefined): typeof fetch {
+  if (!override) return fetch
+  const target = new URL(override)
+  return Object.assign(
+    (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.origin !== 'https://api.brevo.com')
+        throw new Error('Unexpected email provider request')
+      url.protocol = target.protocol
+      url.host = target.host
+      return fetch(url, init)
+    },
+    { preconnect: fetch.preconnect }
+  )
+}
 const { db, pool } = connectDatabase(settings.DATABASE_URL)
 const spool = new NotificationSpool(settings.NOTIFICATION_SPOOL)
-const sendEmail = createEmailSender(pool, {
-  key: settings.BREVO_API_KEY,
-  from: settings.AUTH_EMAIL_FROM,
-  dailyLimit: settings.AUTH_EMAIL_DAILY_LIMIT,
-  origin: new URL(settings.BETTER_AUTH_URL).origin
-})
+const sendEmail = createEmailSender(
+  pool,
+  {
+    key: settings.BREVO_API_KEY,
+    from: settings.AUTH_EMAIL_FROM,
+    dailyLimit: settings.AUTH_EMAIL_DAILY_LIMIT,
+    origin: new URL(settings.BETTER_AUTH_URL).origin
+  },
+  brevoFetch(settings.BREVO_API_URL)
+)
 const auth = createAuth(db, {
   baseURL: settings.BETTER_AUTH_URL,
   secret: settings.BETTER_AUTH_SECRET,

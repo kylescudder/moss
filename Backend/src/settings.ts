@@ -30,7 +30,9 @@ export function loadSettings(
       GOOGLE_CLIENT_ID: z.string().min(1),
       GOOGLE_CLIENT_SECRET: z.string().min(1),
       NOTIFICATION_SPOOL: z.string().min(1),
-      PORT: z.coerce.number().int().min(1024).max(65535).default(3147)
+      PORT: z.coerce.number().int().min(1024).max(65535).default(3147),
+      // Local end-to-end runs only: a loopback stand-in for Brevo's API.
+      BREVO_API_URL: z.url().optional()
     })
     .safeParse(env)
   if (!parsed.success)
@@ -45,5 +47,7 @@ export function loadSettings(
       !https.safeParse(value.POWERSYNC_URL).success)
   )
     throw new Error('Production endpoints require HTTPS')
+  if (value.NODE_ENV === 'production' && value.BREVO_API_URL)
+    throw new Error('BREVO_API_URL is only for local end-to-end runs')
   return value
 }

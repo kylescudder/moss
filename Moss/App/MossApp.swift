@@ -7,6 +7,9 @@ struct MossApp: App {
     @AppStorage("appearance") private var appearance: Appearance = .system
 
     init() {
+        #if DEBUG
+        E2ELaunchReset.applyIfRequested()
+        #endif
         AppBootstrap.configureAnalytics()
     }
 

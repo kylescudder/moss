@@ -116,7 +116,8 @@ final class TravelTimeTests: XCTestCase {
     /// Opt-in smoke coverage against Apple's real service; normal runs remain offline.
     func testLiveAppleMapsEstimates() async throws {
         guard ProcessInfo.processInfo.environment["MOSS_LIVE_MAPS"] == "1" else {
-            throw XCTSkip("Set TEST_RUNNER_MOSS_LIVE_MAPS=1 to call Apple Maps.")
+            XCTFail("Live Apple Maps test: run it with the MossLiveMaps scheme.")
+            return
         }
         let provider = AppleMapsTravelTime()
         let origins = try await provider.places(matching: "London Waterloo station, London, UK")
