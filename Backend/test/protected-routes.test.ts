@@ -26,14 +26,18 @@ beforeAll(async () => {
   await migrate(db, { migrationsFolder: './drizzle' })
 })
 // Files share this database: other files leave the recovery lease stale and
-// JWKS keys encrypted with their own secret.
+// JWKS keys encrypted with their own secret. Clear the keys on the way out
+// too, or the next file cannot decrypt the key this file's secret made.
 beforeEach(async () => {
   await pool.query('truncate auth_jwks')
   await pool.query(
     "insert into recovery_lease values (1, clock_timestamp(), clock_timestamp(), 'routes-test') on conflict (id) do update set snapshot_started_at = excluded.snapshot_started_at, verified_at = excluded.verified_at"
   )
 })
-afterAll(() => pool.end())
+afterAll(async () => {
+  await pool.query('truncate auth_jwks')
+  await pool.end()
+})
 
 let requestNumber = 0
 function authRequest(path: string, body: unknown) {
