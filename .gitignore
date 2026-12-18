@@ -47,3 +47,6 @@ Backend/dist/
 Backend/.env*
 !Backend/.env.example
 Backend/artifacts/
+
+# Test reports
+Backend/test-results/

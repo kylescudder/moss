@@ -6,6 +6,7 @@ on:
       - 'Backend/**'
       - 'Moss/Sync/SyncAppConfiguration.swift'
       - 'Scripts/check-test-hygiene.sh'
+      - 'Scripts/ci/minimum-tests'
       - 'Scripts/e2e/**'
       - 'MossTests/**'
       - 'MossUITests/**'
@@ -36,17 +37,14 @@ jobs:
           bun-version: 1.4.4
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      # ci-backend.yml checks Backend/test and Backend/e2e and runs the
+      # integration suite; the shared ios-build.yml does not check the iOS
+      # test folders yet, so this job does.
       - name: Reject focused, skipped or placeholder tests
         working-directory: .
-        run: sh Scripts/check-test-hygiene.sh Backend/test Backend/e2e MossTests MossUITests
+        run: sh Scripts/check-test-hygiene.sh MossTests MossUITests
       - name: Lint
         run: bunx --no-install eslint .
-      - name: Typecheck
-        run: bunx --no-install tsc --noEmit
-      # The existing integration suite, with its results checked for failed,
-      # skipped or missing tests (PostgreSQL runs in Docker here).
-      - name: Backend integration tests
-        run: bun run test:backend
       # The production API entry point with PostgreSQL and the pinned PowerSync
       # container; only Brevo is replaced, at its network boundary.
       - name: Stack journeys
