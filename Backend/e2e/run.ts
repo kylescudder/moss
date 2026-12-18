@@ -164,7 +164,7 @@ try {
   const verify = spawnSync(
     'bun',
     [
-      'scripts/verify-test-results.ts',
+      '../Scripts/e2e/verify-test-results.ts',
       '--minimum',
       only.length
         ? '1'

@@ -1,20 +1,16 @@
-// Fails a run whose Xcode result bundle is missing, failed, skipped tests,
-// expected failures or retries, or ran fewer tests than the committed floor.
+// Fails an Xcode test run that passed without running the tests it should
+// have. xcodebuild exits 0 when a target, class or test plan silently drops
+// tests, or when tests skip themselves, so CI reads the result bundle instead.
 //
-//   bun Scripts/e2e/verify-xcresult.ts --minimum <n> <path.xcresult>
+//   bun Scripts/e2e/verify-xcresult.ts --minimum <n> [--bundle <name>]... <path.xcresult>
 //
-// Kept identical in every app.
-import { existsSync } from 'node:fs'
+// The minimum counts the whole run, so one target can drop to zero while
+// another grows. Name each test bundle with --bundle to require that it ran
+// and passed at least one test.
+//
+// Shared by every iOS app (Scripts/SHARED_IOS_CORE.md).
 import { spawnSync } from 'node:child_process'
 
-type Summary = {
-  result?: string
-  totalTestCount?: number
-  passedTests?: number
-  failedTests?: number
-  skippedTests?: number
-  expectedFailures?: number
-}
 type Node = {
   name?: string
   nodeType?: string
@@ -22,66 +18,103 @@ type Node = {
   children?: Node[]
 }
 
-function fail(message: string): never {
-  console.error('verify-xcresult: ' + message)
-  process.exit(1)
+function usage(message: string): never {
+  console.error(`${message}\nUsage: bun Scripts/e2e/verify-xcresult.ts --minimum <n> [--bundle <name>]... <path.xcresult>`)
+  process.exit(2)
 }
 
-const args = process.argv.slice(2)
-const flag = args.indexOf('--minimum')
-const minimum = flag >= 0 ? Number(args[flag + 1]) : NaN
-const bundle = args.filter((_, index) => index !== flag && index !== flag + 1)[0]
-if (!Number.isInteger(minimum) || minimum < 1 || !bundle)
-  fail('usage: bun Scripts/e2e/verify-xcresult.ts --minimum <n> <path.xcresult>')
-if (!existsSync(bundle)) fail(`${bundle} does not exist; the test run produced no results`)
+function parseArguments(args: string[]) {
+  let minimum: number | undefined
+  let path: string | undefined
+  const bundles: string[] = []
+  for (let index = 0; index < args.length; index++) {
+    const argument = args[index]
+    if (argument === '--minimum') {
+      const value = args[++index]
+      if (!value || !/^[1-9][0-9]*$/.test(value)) usage('--minimum needs a whole number above zero')
+      minimum = Number(value)
+    } else if (argument === '--bundle') {
+      const value = args[++index]
+      if (!value || value.startsWith('-')) usage('--bundle needs a test bundle name')
+      bundles.push(value)
+    } else if (!argument.startsWith('-') && path === undefined) {
+      path = argument
+    } else {
+      usage(`Unexpected argument ${argument}`)
+    }
+  }
+  if (minimum === undefined) usage('--minimum is required')
+  if (!path) usage('A result bundle path is required')
+  return { minimum, path, bundles }
+}
 
-function xcresult(kind: 'summary' | 'tests'): unknown {
-  const run = spawnSync(
-    'xcrun',
-    ['xcresulttool', 'get', 'test-results', kind, '--path', bundle, '--format', 'json'],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
-  )
-  if (run.status !== 0) fail(`xcresulttool ${kind} failed: ${run.stderr.trim()}`)
+function xcresult(path: string, kind: 'summary' | 'tests') {
+  const run = spawnSync('xcrun', ['xcresulttool', 'get', 'test-results', kind, '--path', path, '--compact'], {
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024
+  })
+  if (run.status !== 0) {
+    console.error(run.stderr || run.stdout)
+    console.error(`::error::Could not read the test results in ${path}`)
+    process.exit(1)
+  }
   return JSON.parse(run.stdout)
 }
 
-const summary = xcresult('summary') as Summary
-const total = summary.totalTestCount ?? 0
-const counts = {
-  total,
-  passed: summary.passedTests ?? 0,
-  failed: summary.failedTests ?? 0,
-  skipped: summary.skippedTests ?? 0,
-  expectedFailures: summary.expectedFailures ?? 0
+const { minimum, path, bundles } = parseArguments(process.argv.slice(2))
+const summary = xcresult(path, 'summary') as {
+  result: string
+  totalTestCount: number
+  passedTests: number
+  failedTests: number
+  skippedTests: number
+  expectedFailures: number
 }
+const tests = xcresult(path, 'tests') as { testNodes: Node[] }
 
-// A retried test appears as a test case with more than one repetition, or as
-// a test case listed more than once.
+// A test that only passed on a later attempt has Repetition children.
 const retried: string[] = []
-const seen = new Map<string, number>()
-function walk(node: Node, path: string[]) {
-  const here = node.name ? [...path, node.name] : path
-  if (node.nodeType === 'Test Case') {
-    const key = here.join(' › ')
-    seen.set(key, (seen.get(key) ?? 0) + 1)
-    const repetitions = (node.children ?? []).filter(
-      (child) => child.nodeType === 'Repetition'
-    )
-    if (repetitions.length > 1) retried.push(key)
-  }
+function walk(node: Node, trail: string[]) {
+  const here = node.name ? [...trail, node.name] : trail
+  if (node.nodeType === 'Test Case' && node.children?.some((child) => child.nodeType === 'Repetition'))
+    retried.push(here.join('/'))
   for (const child of node.children ?? []) walk(child, here)
 }
-const tests = xcresult('tests') as { testNodes?: Node[] }
-for (const node of tests.testNodes ?? []) walk(node, [])
-for (const [key, count] of seen) if (count > 1) retried.push(key)
+for (const node of tests.testNodes) walk(node, [])
 
-console.log(`verify-xcresult: ${bundle} ${JSON.stringify(counts)}`)
-const problems: string[] = []
-if (summary.result !== 'Passed') problems.push(`result is ${summary.result ?? 'missing'}`)
-if (counts.failed) problems.push(`${counts.failed} failed`)
-if (counts.skipped) problems.push(`${counts.skipped} skipped`)
-if (counts.expectedFailures) problems.push(`${counts.expectedFailures} expected failures`)
-if (retried.length) problems.push(`retried: ${[...new Set(retried)].join(', ')}`)
-if (total < minimum) problems.push(`${total} tests ran, fewer than the minimum ${minimum}`)
-if (problems.length) fail(problems.join('; '))
-console.log(`verify-xcresult: ${total} tests passed (minimum ${minimum})`)
+// Passed test cases in each test bundle, by bundle name.
+const passedByBundle = new Map<string, number>()
+function countBundle(node: Node, bundle?: string) {
+  const isBundle = node.nodeType === 'Unit test bundle' || node.nodeType === 'UI test bundle'
+  const inside = isBundle ? node.name : bundle
+  if (isBundle && inside && !passedByBundle.has(inside)) passedByBundle.set(inside, 0)
+  if (inside && node.nodeType === 'Test Case' && node.result === 'Passed')
+    passedByBundle.set(inside, (passedByBundle.get(inside) ?? 0) + 1)
+  for (const child of node.children ?? []) countBundle(child, inside)
+}
+for (const node of tests.testNodes) countBundle(node)
+const emptyBundles = bundles.filter((bundle) => !passedByBundle.get(bundle))
+
+console.log(
+  `${summary.totalTestCount} tests: ${summary.passedTests} passed, ${summary.failedTests} failed, ` +
+    `${summary.skippedTests} skipped, ${summary.expectedFailures} expected failures, ` +
+    `${retried.length} retried (minimum ${minimum}, result ${summary.result})`
+)
+
+const problems = [
+  summary.result !== 'Passed' && `the run result is ${summary.result}`,
+  summary.failedTests > 0 && `${summary.failedTests} failed`,
+  summary.skippedTests > 0 && `${summary.skippedTests} skipped`,
+  summary.expectedFailures > 0 && `${summary.expectedFailures} expected failures`,
+  retried.length > 0 && `${retried.length} needed a retry: ${retried.join(', ')}`,
+  summary.passedTests !== summary.totalTestCount &&
+    `${summary.totalTestCount - summary.passedTests} of ${summary.totalTestCount} did not pass`,
+  summary.totalTestCount < minimum && `only ${summary.totalTestCount} ran, below the minimum of ${minimum}`,
+  emptyBundles.length > 0 &&
+    `no passing tests in ${emptyBundles.join(', ')} (bundles that ran: ${[...passedByBundle.keys()].join(', ') || 'none'})`
+].filter(Boolean)
+
+if (problems.length) {
+  for (const problem of problems) console.error(`::error::Tests: ${problem}`)
+  process.exit(1)
+}

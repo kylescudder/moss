@@ -38,7 +38,42 @@ schemes:
       storeKitConfiguration: Moss/Resources/StoreKit/Moss.storekit
     test:
       targets:
-        - MossTests
+        - name: MossTests
+          # Live Apple Maps tests run only in the MossLiveMaps scheme, so the
+          # default run has nothing to skip. Xcode 27 ignores an identifier
+          # without the trailing "()".
+          skippedTests: &liveMapsTests
+            - LocationSearchTests/testLiveAppleMapsAddressAndBusinessSuggestions()
+            - PlaceMatchingTests/testLiveNameAndStreetFindsTheMuseumNotATaxiStand()
+            - TravelTimeTests/testLiveAppleMapsEstimates()
+            - TripMapRouteTests/testLiveAppleMapsReturnsWalkingRouteGeometry()
+            - TripMapTests/testLiveAppleMapsTripPins()
+  # Opt-in tests against Apple's real Maps service.
+  MossLiveMaps:
+    build:
+      targets:
+        Moss: all
+        MossTests: [test]
+    test:
+      targets:
+        - name: MossTests
+          selectedTests: *liveMapsTests
+      environmentVariables:
+        MOSS_LIVE_MAPS: "1"
+  # UI tests of the real app against a local API, PostgreSQL and PowerSync
+  # (see Backend/e2e/ios.ts).
+  MossE2E:
+    build:
+      targets:
+        Moss: all
+        MossUITests: [test]
+    run:
+      config: Debug
+      executable: Moss
+    test:
+      config: Debug
+      targets:
+        - MossUITests
 
 targets:
   Moss:
@@ -154,5 +189,19 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         # Every test file imports the app as `AppUnderTest`.
         OTHER_SWIFT_FLAGS: $(inherited) -module-alias AppUnderTest=Moss
+    dependencies:
+      - target: Moss
+
+  MossUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MossUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.getmoss.moss.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Moss
     dependencies:
       - target: Moss

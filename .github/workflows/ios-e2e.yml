@@ -1,0 +1,55 @@
+name: iOS end-to-end
+# The native UI tests against a local API, PostgreSQL and the real app in a
+# simulator. Pull requests are not run here: the simulator runner is
+# self-hosted, so only code already on main (or a manual run) uses it.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Moss/**'
+      - 'MossUITests/**'
+      - 'Backend/**'
+      - 'project.yml'
+      - 'Scripts/e2e/**'
+      - '.github/workflows/ios-e2e.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ios-e2e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ui:
+    name: UI tests against the local API
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      HUSKY: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+      - name: Install tools
+        run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen; brew list postgresql@18 >/dev/null 2>&1 || brew install postgresql@18
+      - name: Install backend dependencies
+        working-directory: Backend
+        run: bun install --frozen-lockfile
+      - name: Write build xcconfig
+        run: cp Config/Secrets.xcconfig.example Config/Secrets.xcconfig
+      # The pinned PowerSync image runs in Docker, which this runner must
+      # provide (Colima shares only the home folder, where the checkout is).
+      - name: Check Docker
+        run: docker info --format '{{.ServerVersion}}'
+      - name: UI tests
+        working-directory: Backend
+        run: bun run test:ios-e2e
+      - name: Save results, screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-e2e
+          retention-days: 7
+          path: build/e2e/

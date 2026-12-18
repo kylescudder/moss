@@ -47,7 +47,8 @@ final class PlaceMatchingTests: XCTestCase {
 
     func testLiveNameAndStreetFindsTheMuseumNotATaxiStand() async throws {
         guard ProcessInfo.processInfo.environment["MOSS_LIVE_MAPS"] == "1" else {
-            throw XCTSkip("Set TEST_RUNNER_MOSS_LIVE_MAPS=1 to call Apple Maps.")
+            XCTFail("Live Apple Maps test: run it with the MossLiveMaps scheme.")
+            return
         }
         let model = TripMapPlaces()
         let item = ItineraryItem(id: UUID(), tripID: UUID(), ownerID: UUID(), kind: .activity, title: "Museum",

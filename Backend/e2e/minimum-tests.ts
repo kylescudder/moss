@@ -3,6 +3,5 @@
 export const minimumTests = {
   backend: 61,
   'backend-stack': 8,
-  'ios-e2e': 1,
-  'ios-e2e-sync': 1
+  'ios-e2e': 15
 } as const

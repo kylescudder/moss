@@ -106,10 +106,14 @@ function localPostgresBin(): string | null {
 async function waitFor(
   description: string,
   check: () => Promise<boolean>,
-  timeoutMs: number
+  timeoutMs: number,
+  /** Returns why waiting is pointless (a process died), to fail at once. */
+  stopped?: () => string | undefined
 ) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
+    const reason = stopped?.()
+    if (reason) throw new Error(`${description} stopped: ${reason}`)
     try {
       if (await check()) return
     } catch {
@@ -526,10 +530,26 @@ export async function startStack(options: StackOptions): Promise<Stack> {
         )
         run('docker', ['rm', '-f', '-v', name])
       })
+      // A container that exits (for example because Docker's VM cannot see
+      // the config folder: Colima shares only the home folder) fails at once
+      // with its log instead of timing out.
+      const syncStopped = () => {
+        const state = spawnSync(
+          'docker',
+          ['inspect', '-f', '{{.State.Running}}', name],
+          { encoding: 'utf8' }
+        ).stdout.trim()
+        if (state === 'true') return undefined
+        const tail = spawnSync('docker', ['logs', '--tail', '20', name], {
+          encoding: 'utf8'
+        })
+        return `the container exited. Is ${powerSyncConfig} visible to Docker?\n${tail.stdout}${tail.stderr}`
+      }
       await waitFor(
         'PowerSync',
         async () => (await fetch(syncURL + '/probes/liveness')).ok,
-        90_000
+        90_000,
+        syncStopped
       )
       // Liveness comes before the sync rules finish their initial snapshot;
       // until then new rows are not streamed to clients.
@@ -569,7 +589,8 @@ export async function startStack(options: StackOptions): Promise<Stack> {
             )
           )
         },
-        90_000
+        90_000,
+        syncStopped
       )
     }
 
