@@ -18,7 +18,9 @@ concurrency:
 jobs:
   stack:
     name: API, PostgreSQL and PowerSync journeys
-    runs-on: ubuntu-24.04
+    # The pinned PowerSync image is Herman's linux/arm64 build, so the stack
+    # runs on arm64 with the exact image production runs.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     defaults:
       run:

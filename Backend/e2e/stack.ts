@@ -543,7 +543,13 @@ export async function startStack(options: StackOptions): Promise<Stack> {
         const tail = spawnSync('docker', ['logs', '--tail', '20', name], {
           encoding: 'utf8'
         })
-        return `the container exited. Is ${powerSyncConfig} visible to Docker?\n${tail.stdout}${tail.stderr}`
+        const output = tail.stdout + tail.stderr
+        // The pin is Herman's linux/arm64 image, which an x86_64 host
+        // cannot start.
+        const cause = output.includes('exec format error')
+          ? `the container exited: ${image} is built for another CPU (run on an arm64 host)`
+          : `the container exited. Is ${powerSyncConfig} visible to Docker?`
+        return `${cause}\n${output}`
       }
       await waitFor(
         'PowerSync',
