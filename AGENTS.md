@@ -10,12 +10,13 @@ Moss — native iOS 17+ SwiftUI travel companion for planning trips, keeping day
 
 Every iOS app uses the same repository layout, app scaffolding and CI. Read
 `Scripts/SHARED_IOS_CORE.md` before adding folders, shared UI primitives,
-configuration keys or workflows. Six checksum manifests keep shared files
+configuration keys or workflows. Seven checksum manifests keep shared files
 byte-for-byte identical with the other iOS apps, and CI runs all of them.
 Never name another app in this repository; shared files read app values from
 hooks:
 
 - `Scripts/check-shared-ios-core.sh` — `AppSecrets`, `AppBootstrap`, `Theme`, `LoadingView`, `LottieAnimationView`, `PrimaryButton`, `Logger`, `AppearanceManager`, `Card`, `EmptyState`, `PushAuthorizationRow`, `AppDelegate`, `QuickActionRouter`, `AppGroupStore`, the shared sign-in views (`SignInView`, `ForgotPasswordSheet`, `ResetPasswordSheet`, `AppleSignInButton`), the billing core (`BillingRepository`, `SubscriptionAccessState`, `CreationQuotaProviding`, `SubscriptionPaywallView`), the sync core (`PowerSyncManager`, `APIConnector`, `SyncIssueStore`), the `Shared*Tests`, `setup.sh` and the iOS workflows.
+- `Scripts/check-shared-ios-release.sh` — the iOS build and TestFlight workflows, signing helpers (`Scripts/ci/install-signing.sh`, `cleanup-signing.sh`, `release-support.py`) and the test-result checks (`SHARED_IOS_RELEASE.md`). Moss's release hooks are `Scripts/ci/prepare-release.sh`, `Scripts/ci/verify-release.sh` and `Scripts/ci/ExportOptions.plist`.
 - `Scripts/check-shared-auth.sh` — Better Auth backend and native auth (`SHARED_AUTH.md`).
 - `Scripts/check-shared-push-core.sh` — push registration core and its adapters (`PushManager`, `PushRegistration`, `AuthClient+PushIdentity`; `SHARED_PUSH_CORE.md`).
 - `Scripts/check-shared-infra.sh` — backend deployment and provisioning (`SHARED_INFRA.md`).
@@ -184,7 +185,7 @@ Complimentary billing access follows `Scripts/SHARED_IOS_CORE.md`; see
 - `Theme`, `Card`, `PrimaryButton`, `EmptyState` and `LoadingView` under `Moss/Components/` are the shared UI primitives. Reuse them before introducing one-off colors, spacing, or loading treatments. Moss's brand colors (`moss`, `lichen`), loading animation (`moss_spinner.lottie`) and `Theme.CardStyle` (roomy, full-width, borderless `Card`) live in `Theme+App.swift`; otherwise use the shared semantic colors (`textPrimary`, `textSecondary`, `accent`, `separator`).
 - The app and widget must retain the same `group.app.moss` app-group entitlement. The main app additionally has Sign in with Apple, Associated Domains and APNs entitlements.
 - The app is iOS/iPadOS 17+, portrait-only on iPhone, and supports all standard orientations on iPad. `Info.plist` is committed (XcodeGen rewrites it with sorted keys); `project.yml` layers generated properties, secrets, URL schemes, and background modes onto it.
-- GitHub Actions regenerates the Xcode project. Pull requests get an unsigned simulator build; pushes to `main` that touch iOS paths archive and upload to TestFlight using manual signing.
+- GitHub Actions regenerates the Xcode project. Pull requests build for the simulator and run the unit tests, failing on any failed, skipped or retried test or fewer than `IOS_TESTS` in `Scripts/ci/minimum-tests`. Pushes to `main` that touch iOS paths run the tests and the same check again, archive with manual signing and upload to TestFlight (`Scripts/SHARED_IOS_RELEASE.md`).
 
 ## Strict concurrency
 

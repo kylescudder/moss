@@ -67,6 +67,9 @@ The shared files read app-specific values from these places only:
 
 - `project.yml` `name:` — the target, scheme, project and folder name, and the
   test target's `-module-alias AppUnderTest=<App>` flag.
+- `Scripts/ci/minimum-tests` — the fewest iOS, backend and site tests CI must
+  run (`IOS_TESTS`, `BACKEND_TESTS`, `SITE_E2E_TESTS`). Raise a floor with the
+  tests that add to it.
 - The `*.auth` URL type in `project.yml` — `AppSecrets.authRedirectURL`.
 - `Auth/AuthAppConfiguration.swift` — callback scheme, Keychain service and
   other values the shared auth code needs, plus the sign-in screen's logo,
@@ -158,9 +161,23 @@ The shared files read app-specific values from these places only:
   `OTHER_SWIFT_FLAGS: $(inherited) -module-alias AppUnderTest=<App>` in
   `project.yml`, so `Shared*Tests.swift` never name an app.
 - **CI.** `ios-build.yml` runs the shared checks, an unsigned simulator build
-  and the unit tests on any available iPhone simulator. `ios-testflight.yml`
-  archives `main` with manual signing, verifies the release endpoints and the
-  archived configuration, and uploads to TestFlight.
+  and the unit tests on any available iPhone simulator. It then fails the run
+  if any test failed, skipped, needed a retry or went missing: `Scripts/e2e/verify-xcresult.ts`
+  reads the result bundle and compares it with `IOS_TESTS` in the app's
+  `Scripts/ci/minimum-tests`. `Scripts/check-test-hygiene.sh` rejects committed
+  focused, skipped, disabled, retried or placeholder tests in `<App>Tests/` and
+  `<App>UITests/`; `ci-backend.yml` and `e2e.yml` apply both checks to the
+  backend and site suites. `ios-testflight.yml` runs the same unit tests and
+  the same result check before it archives `main` with manual signing,
+  verifies the release endpoints and the archived configuration, and uploads
+  to TestFlight, so a manual dispatch is held to `IOS_TESTS` too.
+- **Check names.** Workflows and PR jobs follow the shared naming standard, so
+  rulesets name the same checks in every app. Workflows: `Build (iOS)`,
+  `Release (iOS)`, `CI (backend)`, `CI (site)`, `CI (auth)`, `E2E`,
+  `E2E (backend)`, `Release (backend)`, `Release (site)`. Jobs: `Check (iOS)`
+  (or `Build (iOS)` when the simulator job runs no tests), `Check (backend)`,
+  `Check (site)`, `Check (auth)`, `E2E` and `E2E (backend)`. Rename a check in
+  every app at once and update the rulesets with it.
 
 ## Shared feature cores
 
@@ -260,3 +277,10 @@ apps) and `project.yml`. The site has its own hooks, starting with
 `Site/app.json`; see `SHARED_SITE.md`. Give the test target the
 `-module-alias AppUnderTest=<App>` flag. All five checks must pass before the
 first pull request.
+
+## Release hooks and offline apps
+
+See `SHARED_IOS_RELEASE.md` for the shared release subset and the app-specific
+`Scripts/ci/prepare-release.sh` and `Scripts/ci/verify-release.sh` hooks. Offline
+apps carry that subset without unused feature cores. Full-stack apps keep all
+existing core manifests; release helper files are also covered by this manifest.
