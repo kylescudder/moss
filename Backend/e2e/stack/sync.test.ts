@@ -21,8 +21,9 @@ beforeAll(async () => {
   )
 }, 120_000)
 
-// Each test's phones disconnect when it ends, as PowerSync's storage role has
-// the same eight-connection limit as on Herman.
+// Each test's phones disconnect when it ends, so one test's connections never
+// count against the next test's (the storage role has the same 32-connection
+// limit as on Herman).
 afterEach(async () => {
   for (const phone of devices.splice(0)) await phone.close().catch(() => {})
 })
