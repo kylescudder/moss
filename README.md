@@ -185,13 +185,18 @@ See [Backend/deploy/README.md](Backend/deploy/README.md) and deploy-core's
 
 ### iOS app
 
-`ios-testflight.yml` runs when the app, widgets, `project.yml`, the secrets
-example or `Scripts/ci/` change on `main`. It checks that the release API and
-PowerSync endpoints are ready, archives with manual signing, checks the archived
-configuration and uploads to TestFlight. Run it manually with a delivery UUID to
-wait for Apple's processing of an earlier upload. CI stamps
-`CURRENT_PROJECT_VERSION` from the run number; bump `MARKETING_VERSION` in
-`project.yml` for version changes.
+`ios-testflight.yml` runs when the app, widgets, `project.yml`, `Config/`,
+`Scripts/ci/` or the iOS workflows change on `main` (a manual run uploads only
+from `main`). It checks the shared files and release secrets, writes the
+release configuration and checks that the API and PowerSync are ready
+(`Scripts/ci/prepare-release.sh`), runs the unit tests, validates the signing
+profiles (`Scripts/ci/install-signing.sh`), archives, checks the archived
+configuration (`Scripts/ci/verify-release.sh`), uploads and waits for Apple's
+processing, then removes the signing material. Run it manually with a delivery
+UUID to wait for Apple's processing of an earlier upload without uploading.
+Build numbers are `<run number>.<attempt>`; bump `MARKETING_VERSION` in
+`project.yml` for version changes. `Scripts/SHARED_IOS_RELEASE.md` describes
+the pipeline and what each signing check enforces.
 
 | Setting | Kind | Purpose |
 |---|---|---|
@@ -200,21 +205,22 @@ wait for Apple's processing of an earlier upload. CI stamps
 | `POSTHOG_PROJECT_TOKEN` | secret | Token (`phc_…`) of the PostHog project the apps share; events carry `app` |
 | `IOS_SECRETS_XCCONFIG` | secret | Release `Secrets.xcconfig` (the values above replace its URLs and PostHog token) |
 | `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_KEY_ISSUER_ID`, `APP_STORE_CONNECT_API_KEY_P8` | secrets | App Store Connect API key for upload |
-| `APPLE_TEAM_ID` | secret | Development team written into `project.yml` |
+| `APPLE_TEAM_ID` | secret | Development team passed to the archive; every profile must belong to it |
 | `IOS_DISTRIBUTION_CERTIFICATE_BASE64`, `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`, `IOS_KEYCHAIN_PASSWORD` | secrets | Distribution certificate and temporary keychain |
-| `IOS_MOSS_PROFILE_BASE64`, `IOS_MOSS_WIDGETS_PROFILE_BASE64` | secrets | The two App Store provisioning profiles |
+| `IOS_MOSS_PROFILE_BASE64`, `IOS_MOSS_WIDGETS_PROFILE_BASE64` | secrets | The App Store provisioning profiles named in `Scripts/ci/ExportOptions.plist` (app first, widgets second) |
 
 ## Shared code
 
 Complimentary billing access follows `Scripts/SHARED_IOS_CORE.md`; see
 `docs/complimentary-access.md` for the administrator grant and revoke procedure.
 
-Moss keeps six sets of files byte-for-byte identical with the other iOS apps.
+Moss keeps seven sets of files byte-for-byte identical with the other iOS apps.
 CI fails if any of them drift:
 
 | Check | Covers |
 |---|---|
 | `Scripts/check-shared-ios-core.sh` | App scaffolding, shared UI primitives, the billing and sync cores, `setup.sh`, iOS workflows ([SHARED_IOS_CORE.md](Scripts/SHARED_IOS_CORE.md)) |
+| `Scripts/check-shared-ios-release.sh` | iOS build and TestFlight workflows, signing helpers and test-result checks ([SHARED_IOS_RELEASE.md](Scripts/SHARED_IOS_RELEASE.md)) |
 | `Scripts/check-shared-auth.sh` | Better Auth backend and native auth ([SHARED_AUTH.md](Scripts/SHARED_AUTH.md)) |
 | `Scripts/check-shared-push-core.sh` | Push registration core ([SHARED_PUSH_CORE.md](Scripts/SHARED_PUSH_CORE.md)) |
 | `Scripts/check-shared-infra.sh` | Backend deployment and provisioning ([SHARED_INFRA.md](Scripts/SHARED_INFRA.md)) |
