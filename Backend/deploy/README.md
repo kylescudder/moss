@@ -46,11 +46,18 @@ The PowerSync image is pinned by digest in `compose.shared.yaml`. Updating it is
 6. **Host files** in the deploy-core deployment directory:
    - `.env` from `compose.env.example`;
    - `secrets/api.env` and `secrets/powersync.env` (0600) from the examples;
-   - a notification spool at `state/notifications`, mode 0700 for UID 1000.
+   - a notification spool at `state/notifications`, mode 0700 for UID 1000;
+   - for apps with object storage, `storage.env` (0600), written by the platform's Garage provisioning (see Object storage).
    
    Releases install the rest.
 
 Keep the public JWT audience and the internal JWKS URL aligned with the app. PowerSync and the API use separate credentials. Monitor connections, slot-retained WAL, storage and memory.
+
+## Object storage
+
+Apps that store uploads use their own bucket on Herman's shared Garage, an S3-compatible store that is private: it has no public hostname and is reachable only as `http://garage:3900` on the external `platform-storage` network. The API stores and serves every object itself. The platform's Garage provisioning writes `storage.env` (0600) in the app's deployment directory with Bun's standard `S3_ENDPOINT`, `S3_REGION` (`garage`), `S3_BUCKET`, `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`. Only such an app's `compose.yaml` adds `storage.env` and `platform-storage` to its API service, inside `# app-only: begin`/`# app-only: end` blocks that the shared check ignores; Compose merges both with the shared service. When the API has `S3_BUCKET`, acceptance (`verify.ts`) writes, reads back and deletes a probe object under `deploy-verify/`, so a release without working storage rolls back.
+
+Garage objects are not in the database dumps. Restore drills for these apps also cover the bucket. An app's own storage rollout, such as moving older rows into its bucket, is in that app's `docs/`.
 
 ## Recovery
 
