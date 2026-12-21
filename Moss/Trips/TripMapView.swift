@@ -47,6 +47,10 @@ struct TripMapView: View {
         guard showsTravelLines, !locations.isLoading else { return [] }
         return TripMapRouteInput.inputs(for: items, coordinates: locations.coordinates)
     }
+    private var transitLines: [TransitLine] {
+        guard showsTravelLines, !locations.isLoading else { return [] }
+        return TransitLine.lines(for: items, coordinates: locations.coordinates)
+    }
     private var locatedItems: [ItineraryItem] {
         let ids = Set(places.map(\.itemID))
         return items.filter { ids.contains($0.id) }
@@ -69,31 +73,42 @@ struct TripMapView: View {
                 }
             } else {
                 Section {
-                    Map(position: $position, selection: $selection) {
-                        if showsTravelLines {
-                            ForEach(routeInputs) { input in
-                                if let polyline = routes.polylines[input.id] {
-                                    MapPolyline(polyline)
-                                        .stroke(Theme.Colors.mapRouteOutline,
-                                                style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
-                                    MapPolyline(polyline)
-                                        .stroke(routeColor.color,
-                                                style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                    MapReader { proxy in
+                        Map(position: $position, selection: $selection) {
+                            ForEach(transitLines) { line in
+                                TransitLineOverlay(line: line, color: routeColor.color)
+                            }
+                            if showsTravelLines {
+                                ForEach(routeInputs) { input in
+                                    if let polyline = routes.polylines[input.id] {
+                                        MapPolyline(polyline)
+                                            .stroke(Theme.Colors.mapRouteOutline,
+                                                    style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
+                                        MapPolyline(polyline)
+                                            .stroke(routeColor.color,
+                                                    style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                                    }
+                                }
+                            }
+                            ForEach(places) { place in
+                                if let coordinate = locations.coordinates[place.id],
+                                   let item = items.first(where: { $0.id == place.itemID }) {
+                                    Marker("\(item.title) · \(place.location)",
+                                           systemImage: item.visitedAt != nil ? "checkmark" : item.kind.symbol,
+                                           coordinate: coordinate)
+                                        .tint(item.visitedAt != nil ? Theme.Colors.accent : .gray)
+                                        .tag(place.id)
                                 }
                             }
                         }
-                        ForEach(places) { place in
-                            if let coordinate = locations.coordinates[place.id],
-                               let item = items.first(where: { $0.id == place.itemID }) {
-                                Marker("\(item.title) · \(place.location)",
-                                       systemImage: item.visitedAt != nil ? "checkmark" : item.kind.symbol,
-                                       coordinate: coordinate)
-                                    .tint(item.visitedAt != nil ? Theme.Colors.accent : .gray)
-                                    .tag(place.id)
-                            }
-                        }
+                        .mapControls { MapCompass(); MapScaleView() }
+                        .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+                            let pins = places.compactMap { locations.coordinates[$0.id] }
+                            guard let id = TransitLine.hit(at: tap.location, lines: transitLines, pins: pins, proxy: proxy),
+                                  let item = items.first(where: { $0.id == id }) else { return }
+                            openRoute(item)
+                        })
                     }
-                    .mapControls { MapCompass(); MapScaleView() }
                     .frame(height: 300)
                     .listRowInsets(EdgeInsets())
                     .accessibilityLabel("Places on \(trip.title)")
@@ -101,15 +116,12 @@ struct TripMapView: View {
                         position = .automatic
                         selection = nil
                     }
-                    Toggle("Walking, driving & cycling routes", isOn: $showsTravelLines)
+                    Toggle("Transport routes", isOn: $showsTravelLines)
                     if showsTravelLines {
-                        Text("Walking, driving and cycling routes are shown where available.")
+                        Text("Walking, driving and cycling routes follow the way where available. Public transport is a dashed line between stops; tap it to plan the journey in Apple Maps.")
                             .font(.caption)
                             .foregroundStyle(Theme.Colors.textSecondary)
                     }
-                    Text("Transit routes open in Apple Maps. Select a transit pin or expand Places below to open a journey.")
-                        .font(.caption)
-                        .foregroundStyle(Theme.Colors.textSecondary)
                     Text("\(locatedItems.filter { $0.visitedAt != nil }.count) of \(locatedItems.count) plans visited")
                         .font(.headline)
                     Text("Visit progress is shared with everyone on this trip. Marking a transport plan updates both endpoints.")
@@ -213,9 +225,9 @@ struct TripMapView: View {
             }
             if item.kind == .transport {
                 if let mode = item.transportMode,
-                   let from = item.locationName?.nilIfBlank, let to = item.destinationName?.nilIfBlank {
+                   item.locationName?.nilIfBlank != nil, item.destinationName?.nilIfBlank != nil {
                     if !mode.supportsMapRoute {
-                        Text("Transit routes open in Apple Maps.")
+                        Text("Shown as a dashed line between stops. Tap it, or open the route, to plan the journey in Apple Maps.")
                             .font(.caption)
                             .foregroundStyle(Theme.Colors.textSecondary)
                     } else if showsTravelLines, routes.unavailable.contains(item.id) {
@@ -223,13 +235,7 @@ struct TripMapView: View {
                             .font(.caption)
                     }
                     Button(mode == .transit ? "Open transit route in Apple Maps" : "Open route in Apple Maps", systemImage: "arrow.triangle.turn.up.right.diamond") {
-                        guard let fromCoordinate = locations.coordinates["\(item.id):from"],
-                              let toCoordinate = locations.coordinates["\(item.id):to"] else { return }
-                        let source = MKMapItem(placemark: MKPlacemark(coordinate: fromCoordinate))
-                        let destination = MKMapItem(placemark: MKPlacemark(coordinate: toCoordinate))
-                        source.name = from
-                        destination.name = to
-                        MKMapItem.openMaps(with: [source, destination], launchOptions: [MKLaunchOptionsDirectionsModeKey: mode.mapsDirectionsMode])
+                        openRoute(item)
                     }
                     .disabled(locations.coordinates["\(item.id):from"] == nil || locations.coordinates["\(item.id):to"] == nil)
                 } else {
@@ -254,6 +260,17 @@ struct TripMapView: View {
         }
         .buttonStyle(.borderless)
         .padding(.vertical, Theme.Spacing.xs)
+    }
+
+    private func openRoute(_ item: ItineraryItem) {
+        let fromID = "\(item.id):from", toID = "\(item.id):to"
+        guard let fromCoordinate = locations.coordinates[fromID],
+              let toCoordinate = locations.coordinates[toID] else { return }
+        AppleMapsDirections.open(
+            from: locations.mapItems[fromID] ?? MKMapItem(placemark: MKPlacemark(coordinate: fromCoordinate)),
+            to: locations.mapItems[toID] ?? MKMapItem(placemark: MKPlacemark(coordinate: toCoordinate)),
+            fromName: item.locationName, toName: item.destinationName, mode: item.transportMode
+        )
     }
 
     private struct RouteKey: Equatable {
