@@ -3,7 +3,8 @@ import SwiftUI
 
 /// One plan's places on a map, with the Apple Maps match for each so people can
 /// check exactly where it is. Transport plans show both endpoints and, for
-/// walking, driving and cycling, the route between them.
+/// walking, driving and cycling, the route between them. Public transport is a
+/// dashed line that opens the journey in Apple Maps when tapped.
 struct PlanMapSection: View {
     let item: ItineraryItem
     /// The trip's destination, which biases short place names toward the trip.
@@ -23,6 +24,10 @@ struct PlanMapSection: View {
     private var routeInputs: [TripMapRouteInput] {
         guard !locations.isLoading else { return [] }
         return TripMapRouteInput.inputs(for: [item], coordinates: locations.coordinates)
+    }
+    private var transitLines: [TransitLine] {
+        guard !locations.isLoading else { return [] }
+        return TransitLine.lines(for: [item], coordinates: locations.coordinates)
     }
     private var isTransport: Bool { item.kind == .transport }
 
@@ -58,25 +63,37 @@ struct PlanMapSection: View {
     }
 
     private var mapView: some View {
-        Map(position: $position) {
-            ForEach(routeInputs) { input in
-                if let polyline = routes.polylines[input.id] {
-                    MapPolyline(polyline)
-                        .stroke(Theme.Colors.mapRouteOutline,
-                                style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
-                    MapPolyline(polyline)
-                        .stroke(routeColor.color,
-                                style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+        MapReader { proxy in
+            Map(position: $position) {
+                ForEach(transitLines) { line in
+                    TransitLineOverlay(line: line, color: routeColor.color)
+                }
+                ForEach(routeInputs) { input in
+                    if let polyline = routes.polylines[input.id] {
+                        MapPolyline(polyline)
+                            .stroke(Theme.Colors.mapRouteOutline,
+                                    style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
+                        MapPolyline(polyline)
+                            .stroke(routeColor.color,
+                                    style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+                    }
+                }
+                ForEach(places) { place in
+                    if let coordinate = locations.coordinates[place.id] {
+                        Marker(markerTitle(for: place), systemImage: symbol(for: place), coordinate: coordinate)
+                            .tint(Theme.Colors.accent)
+                    }
                 }
             }
-            ForEach(places) { place in
-                if let coordinate = locations.coordinates[place.id] {
-                    Marker(markerTitle(for: place), systemImage: symbol(for: place), coordinate: coordinate)
-                        .tint(Theme.Colors.accent)
-                }
-            }
+            .mapControls { MapCompass(); MapScaleView() }
+            .simultaneousGesture(SpatialTapGesture().onEnded { tap in
+                let pins = places.compactMap { locations.coordinates[$0.id] }
+                guard TransitLine.hit(at: tap.location, lines: transitLines, pins: pins, proxy: proxy) != nil,
+                      let from = locations.coordinates["\(item.id):from"],
+                      let to = locations.coordinates["\(item.id):to"] else { return }
+                openRoute(from: from, to: to)
+            })
         }
-        .mapControls { MapCompass(); MapScaleView() }
         .frame(height: 240)
         .overlay {
             if locations.isLoading, locations.coordinates.isEmpty {
@@ -141,7 +158,7 @@ struct PlanMapSection: View {
         if let from, let to {
             if let mode = item.transportMode {
                 if !mode.supportsMapRoute {
-                    Text("Transit routes aren't drawn here. Open the route in Apple Maps for journeys and times.")
+                    Text("Shown as a dashed line between stops. Tap it, or open the route, for journeys and times in Apple Maps.")
                         .font(.caption)
                         .foregroundStyle(Theme.Colors.textSecondary)
                 } else if routes.isLoading {
@@ -161,12 +178,11 @@ struct PlanMapSection: View {
     }
 
     private func openRoute(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) {
-        let source = locations.mapItems["\(item.id):from"] ?? MKMapItem(placemark: MKPlacemark(coordinate: from))
-        let destination = locations.mapItems["\(item.id):to"] ?? MKMapItem(placemark: MKPlacemark(coordinate: to))
-        source.name = source.name?.nilIfBlank ?? item.locationName
-        destination.name = destination.name?.nilIfBlank ?? item.destinationName
-        let mode = item.transportMode?.mapsDirectionsMode ?? MKLaunchOptionsDirectionsModeDefault
-        MKMapItem.openMaps(with: [source, destination], launchOptions: [MKLaunchOptionsDirectionsModeKey: mode])
+        AppleMapsDirections.open(
+            from: locations.mapItems["\(item.id):from"] ?? MKMapItem(placemark: MKPlacemark(coordinate: from)),
+            to: locations.mapItems["\(item.id):to"] ?? MKMapItem(placemark: MKPlacemark(coordinate: to)),
+            fromName: item.locationName, toName: item.destinationName, mode: item.transportMode
+        )
     }
 
     private func isDestination(_ place: TripMapPlace) -> Bool { place.id == "\(item.id):to" }
