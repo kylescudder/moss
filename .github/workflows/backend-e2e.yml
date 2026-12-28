@@ -1,4 +1,4 @@
-name: Backend end-to-end
+name: E2E (backend)
 on:
   workflow_dispatch:
   pull_request:
@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   stack:
-    name: API, PostgreSQL and PowerSync journeys
+    name: E2E (backend)
     # The pinned PowerSync image is Herman's linux/arm64 build, so the stack
     # runs on arm64 with the exact image production runs.
     runs-on: ubuntu-24.04-arm
